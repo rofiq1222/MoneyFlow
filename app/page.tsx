@@ -3,7 +3,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createClient } from "@/utils/supabase/client";
 
 type Wallet = {
@@ -14,8 +14,8 @@ type Wallet = {
 
 type Transaction = {
   id: string;
-  description: string;
-  category: string;
+  description: string | null;
+  category: string | null;
   transaction_date: string;
   amount: number;
   type: "income" | "expense" | "transfer";
@@ -61,7 +61,7 @@ const formatRupiah = (value: number) =>
     style: "currency",
     currency: "IDR",
     maximumFractionDigits: 0,
-  }).format(value);
+  }).format(Number.isFinite(value) ? value : 0);
 
 const formatDate = (value: string) =>
   new Date(value + "T00:00:00").toLocaleDateString("id-ID", {
@@ -69,6 +69,13 @@ const formatDate = (value: string) =>
     month: "short",
     year: "numeric",
   });
+
+const toISO = (date: Date) => {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+};
 
 function getPayCycle() {
   const now = new Date();
@@ -83,13 +90,6 @@ function getPayCycle() {
 
   const end = new Date(start.getFullYear(), start.getMonth() + 1, 24);
 
-  const toISO = (date: Date) => {
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, "0");
-    const d = String(date.getDate()).padStart(2, "0");
-    return `${y}-${m}-${d}`;
-  };
-
   return {
     start: toISO(start),
     end: toISO(end),
@@ -102,6 +102,16 @@ function getPayCycle() {
       year: "numeric",
     })}`,
   };
+}
+
+function dateDifference(start: string, end: string) {
+  const startTime = new Date(start + "T00:00:00").getTime();
+  const endTime = new Date(end + "T00:00:00").getTime();
+
+  return Math.max(
+    0,
+    Math.round((endTime - startTime) / 86400000)
+  );
 }
 
 export default function Home() {
@@ -118,8 +128,9 @@ export default function Home() {
   const [userEmail, setUserEmail] = useState("");
   const [periodLabel, setPeriodLabel] = useState("");
   const [cycleStart, setCycleStart] = useState("");
+  const [cycleEnd, setCycleEnd] = useState("");
+  const [today, setToday] = useState("");
 
-  // LOGOUT
   async function handleLogout() {
     if (loggingOut) return;
 
@@ -138,7 +149,6 @@ export default function Home() {
     router.refresh();
   }
 
-  // MEMUAT DASHBOARD DAN MEMERIKSA LOGIN
   useEffect(() => {
     let isActive = true;
 
@@ -148,22 +158,27 @@ export default function Home() {
 
       const supabase = createClient();
       const cycle = getPayCycle();
+      const currentDate = toISO(new Date());
 
       setPeriodLabel(cycle.label);
       setCycleStart(cycle.start);
+      setCycleEnd(cycle.end);
+      setToday(currentDate);
 
-      const { data: authData, error: authError } =
-        await supabase.auth.getUser();
+      const {
+        data: authData,
+        error: authError,
+      } = await supabase.auth.getUser();
 
       if (!isActive) return;
 
-      // JIKA BELUM LOGIN, ARAHKAN KE HALAMAN LOGIN
       if (authError || !authData.user) {
         router.replace("/login");
         return;
       }
 
-      // SIMPAN EMAIL PENGGUNA
+      const userId = authData.user.id;
+
       setUserEmail(authData.user.email || "Akun MoneyFlow");
 
       const [
@@ -175,6 +190,7 @@ export default function Home() {
         supabase
           .from("wallets")
           .select("id, name, balance")
+          .eq("user_id", userId)
           .order("created_at", { ascending: true }),
 
         supabase
@@ -182,6 +198,7 @@ export default function Home() {
           .select(
             "id, description, category, transaction_date, amount, type, wallet_id, to_wallet_id"
           )
+          .eq("user_id", userId)
           .gte("transaction_date", cycle.start)
           .lte("transaction_date", cycle.end)
           .order("transaction_date", { ascending: false }),
@@ -191,19 +208,23 @@ export default function Home() {
           .select(
             "id, name, investment_type, invested_amount, current_value"
           )
+          .eq("user_id", userId)
           .order("created_at", { ascending: false }),
 
         supabase
           .from("money_out_records")
           .select("id, amount, returned_amount, type, status")
-          .eq("user_id", authData.user.id)
+          .eq("user_id", userId)
           .order("record_date", { ascending: false }),
       ]);
 
       if (!isActive) return;
 
       if (walletResult.error) {
-        setError("Gagal mengambil data dompet: " + walletResult.error.message);
+        setError(
+          "Gagal mengambil data dompet: " +
+            walletResult.error.message
+        );
         setLoading(false);
         return;
       }
@@ -250,36 +271,174 @@ export default function Home() {
     };
   }, [router]);
 
+  // ==========================================
+  // SALDO DOMPET
+  // ==========================================
+
   const totalBalance = wallets.reduce(
-    (sum, wallet) => sum + Number(wallet.balance),
+    (sum, wallet) => sum + Number(wallet.balance || 0),
     0
   );
 
-  const totalIncome = transactions
-    .filter((item) => item.type === "income")
-    .reduce((sum, item) => sum + Number(item.amount), 0);
+  // ==========================================
+  // TRANSAKSI PERIODE BERJALAN
+  // ==========================================
 
-  const totalExpense = transactions
+  const currentTransactions = useMemo(
+    () =>
+      transactions.filter(
+        (item) => !today || item.transaction_date <= today
+      ),
+    [transactions, today]
+  );
+
+  const totalIncome = currentTransactions
+    .filter((item) => item.type === "income")
+    .reduce(
+      (sum, item) => sum + Number(item.amount || 0),
+      0
+    );
+
+  const totalExpense = currentTransactions
     .filter((item) => item.type === "expense")
-    .reduce((sum, item) => sum + Number(item.amount), 0);
+    .reduce(
+      (sum, item) => sum + Number(item.amount || 0),
+      0
+    );
 
   const netCashflow = totalIncome - totalExpense;
 
-  // PERHITUNGAN UANG DI LUAR
+  // ==========================================
+  // ANALISIS PENGELUARAN PER KATEGORI
+  // ==========================================
+
+  const expenseCategories = useMemo(() => {
+    const categoryTotals = new Map<string, number>();
+
+    currentTransactions
+      .filter((item) => item.type === "expense")
+      .forEach((item) => {
+        const category =
+          item.category?.trim() || "Tanpa Kategori";
+
+        categoryTotals.set(
+          category,
+          (categoryTotals.get(category) || 0) +
+            Number(item.amount || 0)
+        );
+      });
+
+    return Array.from(categoryTotals.entries())
+      .map(([name, amount]) => ({
+        name,
+        amount,
+        percentage:
+          totalExpense > 0
+            ? (amount / totalExpense) * 100
+            : 0,
+      }))
+      .sort((a, b) => b.amount - a.amount);
+  }, [currentTransactions, totalExpense]);
+
+  const topExpenseCategories = expenseCategories.slice(0, 5);
+
+  // ==========================================
+  // RASIO KEUANGAN
+  // ==========================================
+
+  const expenseRatio =
+    totalIncome > 0
+      ? (totalExpense / totalIncome) * 100
+      : 0;
+
+  const savingRate =
+    totalIncome > 0
+      ? (netCashflow / totalIncome) * 100
+      : 0;
+
+  // ==========================================
+  // PREDIKSI AKHIR PERIODE GAJI
+  // ==========================================
+
+  const totalCycleDays =
+    cycleStart && cycleEnd
+      ? dateDifference(cycleStart, cycleEnd) + 1
+      : 0;
+
+  const elapsedDays =
+    cycleStart && today && totalCycleDays > 0
+      ? Math.min(
+          totalCycleDays,
+          dateDifference(cycleStart, today) + 1
+        )
+      : 0;
+
+  const remainingDays = Math.max(
+    0,
+    totalCycleDays - elapsedDays
+  );
+
+  const averageDailyIncome =
+    elapsedDays > 0
+      ? totalIncome / elapsedDays
+      : 0;
+
+  const averageDailyExpense =
+    elapsedDays > 0
+      ? totalExpense / elapsedDays
+      : 0;
+
+  const projectedIncome =
+    averageDailyIncome * totalCycleDays;
+
+  const projectedExpense =
+    averageDailyExpense * totalCycleDays;
+
+  const projectedNetCashflow =
+    projectedIncome - projectedExpense;
+
+  // Saldo dompet saat ini sudah mencerminkan transaksi yang tercatat.
+  // Karena itu, hanya tambahkan estimasi arus kas yang belum terjadi.
+  const projectedEndingBalance =
+    totalBalance +
+    (projectedNetCashflow - netCashflow);
+
+  const hasIncomeOrExpense =
+    currentTransactions.some(
+      (item) =>
+        item.type === "income" ||
+        item.type === "expense"
+    );
+
+  const hasEnoughDataForForecast =
+    elapsedDays > 0 && hasIncomeOrExpense;
+
+  const forecastStatus =
+    projectedNetCashflow > 0
+      ? "Diperkirakan surplus"
+      : projectedNetCashflow < 0
+        ? "Diperkirakan defisit"
+        : "Diperkirakan seimbang";
+
+  // ==========================================
+  // RINGKASAN UANG DI LUAR
+  // ==========================================
+
   const totalMoneyOut = moneyOutRecords.reduce(
-    (sum, item) => sum + Number(item.amount),
+    (sum, item) => sum + Number(item.amount || 0),
     0
   );
 
   const totalMoneyOutReturned = moneyOutRecords.reduce(
-    (sum, item) => sum + Number(item.returned_amount),
+    (sum, item) => sum + Number(item.returned_amount || 0),
     0
   );
 
   const getRemainingAmount = (item: MoneyOutRecord) =>
     Math.max(
       0,
-      Number(item.amount) - Number(item.returned_amount)
+      Number(item.amount || 0) -
+        Number(item.returned_amount || 0)
     );
 
   const totalMoneyOutRemaining = moneyOutRecords.reduce(
@@ -289,20 +448,31 @@ export default function Home() {
 
   const totalLoanRemaining = moneyOutRecords
     .filter((item) => item.type === "pinjaman")
-    .reduce((sum, item) => sum + getRemainingAmount(item), 0);
+    .reduce(
+      (sum, item) => sum + getRemainingAmount(item),
+      0
+    );
 
   const totalReimburseRemaining = moneyOutRecords
     .filter((item) => item.type === "reimburse")
-    .reduce((sum, item) => sum + getRemainingAmount(item), 0);
+    .reduce(
+      (sum, item) => sum + getRemainingAmount(item),
+      0
+    );
 
-  // PERHITUNGAN INVESTASI
+  // ==========================================
+  // RINGKASAN INVESTASI
+  // ==========================================
+
   const totalInvestmentModal = investments.reduce(
-    (sum, item) => sum + Number(item.invested_amount),
+    (sum, item) =>
+      sum + Number(item.invested_amount || 0),
     0
   );
 
   const totalInvestmentValue = investments.reduce(
-    (sum, item) => sum + Number(item.current_value),
+    (sum, item) =>
+      sum + Number(item.current_value || 0),
     0
   );
 
@@ -314,7 +484,10 @@ export default function Home() {
       ? (totalInvestmentProfit / totalInvestmentModal) * 100
       : 0;
 
-  // DATA GRAFIK
+  // ==========================================
+  // GRAFIK PEMASUKAN DAN PENGELUARAN MINGGUAN
+  // ==========================================
+
   const chartWeeks: ChartWeek[] = Array.from(
     { length: 5 },
     (_, index) => ({
@@ -325,13 +498,10 @@ export default function Home() {
   );
 
   if (cycleStart) {
-    const startDate = new Date(cycleStart + "T00:00:00");
-
-    transactions.forEach((item) => {
-      const itemDate = new Date(item.transaction_date + "T00:00:00");
-
-      const dayDifference = Math.floor(
-        (itemDate.getTime() - startDate.getTime()) / 86400000
+    currentTransactions.forEach((item) => {
+      const dayDifference = dateDifference(
+        cycleStart,
+        item.transaction_date
       );
 
       const weekIndex = Math.min(
@@ -340,25 +510,36 @@ export default function Home() {
       );
 
       if (item.type === "income") {
-        chartWeeks[weekIndex].income += Number(item.amount);
+        chartWeeks[weekIndex].income +=
+          Number(item.amount || 0);
       }
 
       if (item.type === "expense") {
-        chartWeeks[weekIndex].expense += Number(item.amount);
+        chartWeeks[weekIndex].expense +=
+          Number(item.amount || 0);
       }
     });
   }
 
   const chartMaximum = Math.max(
     1,
-    ...chartWeeks.flatMap((week) => [week.income, week.expense])
+    ...chartWeeks.flatMap((week) => [
+      week.income,
+      week.expense,
+    ])
   );
 
   function getWalletName(id: string) {
-    return wallets.find((wallet) => wallet.id === id)?.name || "Dompet";
+    return (
+      wallets.find((wallet) => wallet.id === id)?.name ||
+      "Dompet"
+    );
   }
 
-  // TAMPILAN SAAT MEMERIKSA LOGIN
+  // ==========================================
+  // LOADING
+  // ==========================================
+
   if (loading) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#f6f7fb]">
@@ -372,16 +553,24 @@ export default function Home() {
     );
   }
 
+  // ==========================================
+  // DASHBOARD
+  // ==========================================
+
   return (
     <main className="min-h-screen bg-[#f6f7fb] text-slate-800 md:flex">
+
       {/* SIDEBAR DESKTOP */}
       <aside className="hidden w-64 shrink-0 border-r border-slate-200 bg-white p-6 md:flex md:flex-col">
         <div className="mb-10 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-xl font-bold text-white">
             M
           </div>
+
           <div>
-            <h1 className="text-lg font-bold tracking-tight">MoneyFlow</h1>
+            <h1 className="text-lg font-bold tracking-tight">
+              MoneyFlow
+            </h1>
             <p className="text-xs text-slate-400">
               Personal Finance Tracker
             </p>
@@ -421,25 +610,29 @@ export default function Home() {
 
       {/* KONTEN DASHBOARD */}
       <section className="min-w-0 flex-1 p-4 pb-24 md:p-8">
+
+        {/* HEADER */}
         <header className="mb-8 flex items-center justify-between gap-3">
           <div>
             <p className="text-sm text-slate-500">
               Selamat datang kembali 👋
             </p>
+
             <h2 className="mt-1 text-2xl font-bold tracking-tight text-slate-900">
               Dashboard
             </h2>
+
             <p className="mt-1 text-sm text-slate-500">
               Ringkasan keuangan pribadi kamu
             </p>
           </div>
 
-          {/* EMAIL PENGGUNA DAN LOGOUT */}
           <div className="flex items-center gap-3">
             <div className="hidden text-right sm:block">
               <p className="text-xs text-slate-400">
                 Login sebagai
               </p>
+
               <p className="max-w-[200px] truncate text-sm font-semibold text-slate-700">
                 {userEmail}
               </p>
@@ -466,15 +659,18 @@ export default function Home() {
           </div>
         )}
 
-        {/* SALDO, PEMASUKAN, PENGELUARAN */}
+        {/* RINGKASAN UTAMA */}
         <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+
           <div className="rounded-2xl bg-blue-600 p-6 text-white shadow-sm sm:col-span-2 xl:col-span-1">
             <p className="text-sm text-blue-100">
               Total Saldo Seluruh Dompet
             </p>
-            <h3 className="mt-3 text-3xl font-bold">
+
+            <h3 className="mt-3 break-words text-3xl font-bold">
               {formatRupiah(totalBalance)}
             </h3>
+
             <p className="mt-4 text-xs text-blue-100">
               {wallets.length} dompet terdaftar
             </p>
@@ -482,33 +678,316 @@ export default function Home() {
 
           <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-slate-500">Total Pemasukan</p>
+              <p className="text-sm text-slate-500">
+                Pemasukan
+              </p>
               <span className="rounded-xl bg-green-50 p-2 text-green-600">
                 ↙
               </span>
             </div>
-            <h3 className="mt-4 text-2xl font-bold text-green-600">
+
+            <h3 className="mt-4 break-words text-2xl font-bold text-green-600">
               {formatRupiah(totalIncome)}
             </h3>
+
             <p className="mt-2 text-xs text-slate-400">
-              Periode {periodLabel || "..."}
+              Realisasi periode {periodLabel || "..."}
             </p>
           </div>
 
           <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
             <div className="flex items-center justify-between">
-              <p className="text-sm text-slate-500">Total Pengeluaran</p>
+              <p className="text-sm text-slate-500">
+                Pengeluaran
+              </p>
               <span className="rounded-xl bg-red-50 p-2 text-red-500">
                 ↗
               </span>
             </div>
-            <h3 className="mt-4 text-2xl font-bold text-red-500">
+
+            <h3 className="mt-4 break-words text-2xl font-bold text-red-500">
               {formatRupiah(totalExpense)}
             </h3>
+
             <p className="mt-2 text-xs text-slate-400">
-              Periode {periodLabel || "..."}
+              Realisasi periode {periodLabel || "..."}
             </p>
           </div>
+        </div>
+
+        {/* ANALISIS KEUANGAN */}
+        <div className="mb-6 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
+          <div className="mb-5">
+            <h3 className="font-bold text-slate-900">
+              Analisis Keuangan
+            </h3>
+
+            <p className="mt-1 text-xs text-slate-400">
+              Gambaran penggunaan pemasukan pada periode gaji berjalan
+            </p>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+
+            <div className="rounded-xl bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">
+                Arus Kas Bersih
+              </p>
+
+              <p
+                className={`mt-2 break-words text-xl font-bold ${
+                  netCashflow >= 0
+                    ? "text-green-600"
+                    : "text-red-600"
+                }`}
+              >
+                {formatRupiah(netCashflow)}
+              </p>
+
+              <p className="mt-1 text-xs text-slate-400">
+                Pemasukan dikurangi pengeluaran
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">
+                Pemasukan Terpakai
+              </p>
+
+              <p className="mt-2 text-xl font-bold text-orange-600">
+                {expenseRatio.toFixed(1)}%
+              </p>
+
+              <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className={`h-full rounded-full ${
+                    expenseRatio > 100
+                      ? "bg-red-500"
+                      : "bg-orange-500"
+                  }`}
+                  style={{
+                    width: `${Math.min(100, expenseRatio)}%`,
+                  }}
+                />
+              </div>
+
+              <p className="mt-2 text-xs text-slate-400">
+                Dari total pemasukan periode ini
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">
+                Rasio Sisa Pemasukan
+              </p>
+
+              <p
+                className={`mt-2 text-xl font-bold ${
+                  savingRate >= 0
+                    ? "text-green-600"
+                    : "text-red-600"
+                }`}
+              >
+                {savingRate.toFixed(1)}%
+              </p>
+
+              <p className="mt-1 text-xs text-slate-400">
+                Bagian pemasukan setelah pengeluaran
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">
+                Rata-rata Pengeluaran Harian
+              </p>
+
+              <p className="mt-2 break-words text-xl font-bold text-red-600">
+                {formatRupiah(averageDailyExpense)}
+              </p>
+
+              <p className="mt-1 text-xs text-slate-400">
+                Berdasarkan {elapsedDays} hari periode berjalan
+              </p>
+            </div>
+          </div>
+
+          {totalIncome === 0 && (
+            <p className="mt-4 rounded-lg bg-blue-50 p-3 text-xs text-blue-700">
+              Belum ada pemasukan pada periode ini. Rasio keuangan
+              akan dihitung setelah transaksi pemasukan dicatat.
+            </p>
+          )}
+        </div>
+
+        {/* PREDIKSI AKHIR PERIODE */}
+        <div className="mb-6 rounded-2xl border border-blue-100 bg-white p-6 shadow-sm">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-bold text-slate-900">
+                Prediksi Akhir Periode Gaji
+              </h3>
+
+              <p className="mt-1 text-xs text-slate-400">
+                Estimasi berdasarkan rata-rata transaksi harian
+              </p>
+            </div>
+
+            <span className="rounded-lg bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700">
+              {remainingDays} hari tersisa
+            </span>
+          </div>
+
+          {hasEnoughDataForForecast ? (
+            <>
+              <div className="grid gap-4 sm:grid-cols-2">
+
+                <div className="rounded-xl bg-blue-50 p-4">
+                  <p className="text-xs text-blue-600">
+                    Prediksi Arus Kas Bersih
+                  </p>
+
+                  <p
+                    className={`mt-2 break-words text-xl font-bold ${
+                      projectedNetCashflow >= 0
+                        ? "text-green-700"
+                        : "text-red-600"
+                    }`}
+                  >
+                    {formatRupiah(projectedNetCashflow)}
+                  </p>
+
+                  <p className="mt-1 text-xs text-blue-600">
+                    {forecastStatus}
+                  </p>
+                </div>
+
+                <div className="rounded-xl bg-slate-50 p-4">
+                  <p className="text-xs text-slate-500">
+                    Prediksi Total Saldo Akhir
+                  </p>
+
+                  <p
+                    className={`mt-2 break-words text-xl font-bold ${
+                      projectedEndingBalance >= 0
+                        ? "text-slate-900"
+                        : "text-red-600"
+                    }`}
+                  >
+                    {formatRupiah(projectedEndingBalance)}
+                  </p>
+
+                  <p className="mt-1 text-xs text-slate-400">
+                    Estimasi saldo dompet pada akhir periode
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+
+                <div className="flex items-center justify-between rounded-lg border border-slate-100 p-3">
+                  <span className="text-xs text-slate-500">
+                    Prediksi pemasukan
+                  </span>
+
+                  <span className="text-sm font-semibold text-green-600">
+                    {formatRupiah(projectedIncome)}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between rounded-lg border border-slate-100 p-3">
+                  <span className="text-xs text-slate-500">
+                    Prediksi pengeluaran
+                  </span>
+
+                  <span className="text-sm font-semibold text-red-600">
+                    {formatRupiah(projectedExpense)}
+                  </span>
+                </div>
+              </div>
+
+              <p className="mt-4 text-xs leading-5 text-slate-400">
+                Prediksi ini menggunakan rata-rata pemasukan dan
+                pengeluaran per hari sejak awal periode gaji.
+                Hasil aktual dapat berbeda jika pola transaksi berubah.
+                Nilai investasi dan uang yang dipinjamkan tidak
+                termasuk dalam saldo dompet.
+              </p>
+            </>
+          ) : (
+            <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">
+              Belum cukup data transaksi pemasukan atau pengeluaran
+              untuk membuat prediksi. Catat transaksi terlebih dahulu.
+            </p>
+          )}
+        </div>
+
+        {/* PENGELUARAN PER KATEGORI */}
+        <div className="mb-6 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
+          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-bold text-slate-900">
+                Pengeluaran per Kategori
+              </h3>
+
+              <p className="mt-1 text-xs text-slate-400">
+                Kategori dengan pengeluaran terbesar pada periode ini
+              </p>
+            </div>
+
+            <Link
+              href="/transaksi"
+              className="text-sm font-medium text-blue-600 hover:text-blue-800"
+            >
+              Lihat transaksi →
+            </Link>
+          </div>
+
+          {topExpenseCategories.length === 0 ? (
+            <p className="py-6 text-center text-sm text-slate-400">
+              Belum ada pengeluaran pada periode ini.
+            </p>
+          ) : (
+            <div className="space-y-5">
+              {topExpenseCategories.map((category) => (
+                <div key={category.name}>
+                  <div className="mb-2 flex items-center justify-between gap-3">
+                    <span className="text-sm font-medium text-slate-700">
+                      {category.name}
+                    </span>
+
+                    <div className="text-right">
+                      <span className="text-sm font-semibold text-slate-900">
+                        {formatRupiah(category.amount)}
+                      </span>
+
+                      <span className="ml-2 text-xs text-slate-400">
+                        {category.percentage.toFixed(1)}%
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="h-2.5 overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      className="h-full rounded-full bg-blue-500 transition-all"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          category.percentage
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {expenseCategories.length > 5 && (
+            <p className="mt-4 text-xs text-slate-400">
+              Menampilkan 5 kategori terbesar dari{" "}
+              {expenseCategories.length} kategori pengeluaran.
+            </p>
+          )}
         </div>
 
         {/* RINGKASAN UANG DI LUAR */}
@@ -518,6 +997,7 @@ export default function Home() {
               <h3 className="font-bold text-slate-900">
                 Ringkasan Uang di Luar
               </h3>
+
               <p className="mt-1 text-xs text-slate-400">
                 Pinjaman dan reimburse yang belum kembali
               </p>
@@ -532,36 +1012,52 @@ export default function Home() {
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+
             <div className="rounded-xl bg-slate-50 p-4">
-              <p className="text-xs text-slate-500">Total Uang Dicatat</p>
+              <p className="text-xs text-slate-500">
+                Total Uang Dicatat
+              </p>
+
               <p className="mt-2 text-xl font-bold text-slate-900">
                 {formatRupiah(totalMoneyOut)}
               </p>
             </div>
 
             <div className="rounded-xl bg-blue-50 p-4">
-              <p className="text-xs text-blue-600">Belum Kembali</p>
+              <p className="text-xs text-blue-600">
+                Belum Kembali
+              </p>
+
               <p className="mt-2 text-xl font-bold text-blue-700">
                 {formatRupiah(totalMoneyOutRemaining)}
               </p>
             </div>
 
             <div className="rounded-xl bg-orange-50 p-4">
-              <p className="text-xs text-orange-600">Sisa Pinjaman</p>
+              <p className="text-xs text-orange-600">
+                Sisa Pinjaman
+              </p>
+
               <p className="mt-2 text-xl font-bold text-orange-700">
                 {formatRupiah(totalLoanRemaining)}
               </p>
             </div>
 
             <div className="rounded-xl bg-purple-50 p-4">
-              <p className="text-xs text-purple-600">Sisa Reimburse</p>
+              <p className="text-xs text-purple-600">
+                Sisa Reimburse
+              </p>
+
               <p className="mt-2 text-xl font-bold text-purple-700">
                 {formatRupiah(totalReimburseRemaining)}
               </p>
             </div>
 
             <div className="rounded-xl bg-green-50 p-4">
-              <p className="text-xs text-green-600">Sudah Dikembalikan</p>
+              <p className="text-xs text-green-600">
+                Sudah Dikembalikan
+              </p>
+
               <p className="mt-2 text-xl font-bold text-green-700">
                 {formatRupiah(totalMoneyOutReturned)}
               </p>
@@ -582,10 +1078,12 @@ export default function Home() {
               <h3 className="font-bold text-slate-900">
                 Ringkasan Investasi
               </h3>
+
               <p className="mt-1 text-xs text-slate-400">
                 Nilai seluruh portofolio investasi kamu
               </p>
             </div>
+
             <Link
               href="/investments"
               className="text-sm font-medium text-blue-600 hover:text-blue-800"
@@ -595,8 +1093,12 @@ export default function Home() {
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+
             <div className="rounded-xl bg-slate-50 p-4">
-              <p className="text-xs text-slate-500">Total Modal</p>
+              <p className="text-xs text-slate-500">
+                Total Modal
+              </p>
+
               <p className="mt-2 text-xl font-bold text-slate-900">
                 {formatRupiah(totalInvestmentModal)}
               </p>
@@ -606,6 +1108,7 @@ export default function Home() {
               <p className="text-xs text-blue-600">
                 Nilai Portofolio Saat Ini
               </p>
+
               <p className="mt-2 text-xl font-bold text-blue-700">
                 {formatRupiah(totalInvestmentValue)}
               </p>
@@ -615,6 +1118,7 @@ export default function Home() {
               <p className="text-xs text-slate-500">
                 Keuntungan / Kerugian
               </p>
+
               <p
                 className={`mt-2 text-xl font-bold ${
                   totalInvestmentProfit >= 0
@@ -625,6 +1129,7 @@ export default function Home() {
                 {totalInvestmentProfit > 0 ? "+" : ""}
                 {formatRupiah(totalInvestmentProfit)}
               </p>
+
               <p
                 className={`mt-1 text-xs font-semibold ${
                   totalInvestmentReturn >= 0
@@ -647,11 +1152,12 @@ export default function Home() {
               <p className="mb-3 text-xs font-semibold text-slate-500">
                 Daftar Investasi
               </p>
+
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {investments.map((item) => {
                   const profit =
-                    Number(item.current_value) -
-                    Number(item.invested_amount);
+                    Number(item.current_value || 0) -
+                    Number(item.invested_amount || 0);
 
                   return (
                     <div
@@ -661,12 +1167,17 @@ export default function Home() {
                       <p className="text-sm font-semibold text-slate-800">
                         {item.name || item.investment_type}
                       </p>
+
                       <p className="mt-2 text-xs text-slate-400">
                         Nilai saat ini
                       </p>
+
                       <p className="mt-1 font-bold text-slate-900">
-                        {formatRupiah(Number(item.current_value))}
+                        {formatRupiah(
+                          Number(item.current_value || 0)
+                        )}
                       </p>
+
                       <p
                         className={`mt-2 text-xs font-semibold ${
                           profit >= 0
@@ -685,47 +1196,15 @@ export default function Home() {
           )}
         </div>
 
-        {/* ARUS KAS */}
-        <div className="mb-6 rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h3 className="font-bold text-slate-900">
-                Arus Kas Bersih
-              </h3>
-              <p className="mt-1 text-xs text-slate-400">
-                Pemasukan dikurangi pengeluaran
-              </p>
-            </div>
-            <span
-              className={`rounded-lg px-3 py-2 text-xs font-semibold ${
-                netCashflow >= 0
-                  ? "bg-green-50 text-green-700"
-                  : "bg-red-50 text-red-700"
-              }`}
-            >
-              {netCashflow >= 0 ? "Surplus" : "Defisit"}
-            </span>
-          </div>
-
-          <p
-            className={`mt-4 text-3xl font-bold ${
-              netCashflow >= 0 ? "text-green-600" : "text-red-500"
-            }`}
-          >
-            {formatRupiah(netCashflow)}
-          </p>
-          <p className="mt-2 text-xs text-slate-400">
-            Periode {periodLabel || "..."}
-          </p>
-        </div>
-
         {/* GRAFIK DAN AKSI CEPAT */}
         <div className="mb-6 grid gap-6 xl:grid-cols-3">
+
           <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm xl:col-span-2">
             <div className="mb-6">
               <h3 className="font-bold text-slate-900">
                 Grafik Pemasukan & Pengeluaran
               </h3>
+
               <p className="mt-1 text-xs text-slate-400">
                 Perbandingan mingguan · {periodLabel || "..."}
               </p>
@@ -736,6 +1215,7 @@ export default function Home() {
                 <span className="h-3 w-3 rounded-sm bg-green-500" />
                 Pemasukan
               </span>
+
               <span className="flex items-center gap-2 text-slate-500">
                 <span className="h-3 w-3 rounded-sm bg-red-400" />
                 Pengeluaran
@@ -763,6 +1243,7 @@ export default function Home() {
                         }%`,
                       }}
                     />
+
                     <div
                       title={`Pengeluaran: ${formatRupiah(week.expense)}`}
                       className="w-5 max-w-[40%] rounded-t-md bg-red-400 transition-all"
@@ -778,6 +1259,7 @@ export default function Home() {
                       }}
                     />
                   </div>
+
                   <p className="mt-3 text-center text-[10px] text-slate-400 sm:text-xs">
                     {week.label}
                   </p>
@@ -785,7 +1267,7 @@ export default function Home() {
               ))}
             </div>
 
-            {transactions.length === 0 && (
+            {currentTransactions.length === 0 && (
               <p className="mt-4 text-center text-xs text-slate-400">
                 Belum ada transaksi pada periode ini.
               </p>
@@ -794,7 +1276,10 @@ export default function Home() {
 
           {/* AKSI CEPAT */}
           <div className="rounded-2xl border border-slate-100 bg-white p-6 shadow-sm">
-            <h3 className="font-bold text-slate-900">Aksi Cepat</h3>
+            <h3 className="font-bold text-slate-900">
+              Aksi Cepat
+            </h3>
+
             <p className="mt-1 text-xs text-slate-400">
               Kelola keuangan dengan mudah
             </p>
@@ -842,10 +1327,12 @@ export default function Home() {
               <h3 className="font-bold text-slate-900">
                 Dompet & Rekening
               </h3>
+
               <p className="mt-1 text-xs text-slate-400">
                 Saldo setiap rekening
               </p>
             </div>
+
             <Link
               href="/dompet"
               className="text-sm font-medium text-blue-600 hover:text-blue-800"
@@ -865,9 +1352,12 @@ export default function Home() {
                   key={wallet.id}
                   className="rounded-xl border border-slate-100 p-4"
                 >
-                  <p className="text-sm text-slate-500">{wallet.name}</p>
+                  <p className="text-sm text-slate-500">
+                    {wallet.name}
+                  </p>
+
                   <p className="mt-2 text-lg font-bold text-slate-900">
-                    {formatRupiah(Number(wallet.balance))}
+                    {formatRupiah(Number(wallet.balance || 0))}
                   </p>
                 </div>
               ))}
@@ -882,6 +1372,7 @@ export default function Home() {
               <h3 className="font-bold text-slate-900">
                 Transaksi Terbaru
               </h3>
+
               <p className="mt-1 text-xs text-slate-400">
                 Aktivitas keuangan periode berjalan
               </p>
@@ -895,13 +1386,13 @@ export default function Home() {
             </Link>
           </div>
 
-          {transactions.length === 0 ? (
+          {currentTransactions.length === 0 ? (
             <p className="py-8 text-center text-sm text-slate-400">
               Belum ada transaksi pada periode ini.
             </p>
           ) : (
             <div className="space-y-4">
-              {transactions.slice(0, 5).map((transaction) => (
+              {currentTransactions.slice(0, 5).map((transaction) => (
                 <div
                   key={transaction.id}
                   className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 last:border-0 last:pb-0"
@@ -914,14 +1405,19 @@ export default function Home() {
                           ? "💸"
                           : "⇄"}
                     </div>
+
                     <div>
                       <p className="text-sm font-semibold text-slate-800">
-                        {transaction.description}
+                        {transaction.description ||
+                          transaction.category ||
+                          "Transaksi"}
                       </p>
+
                       <p className="mt-1 text-xs text-slate-400">
-                        {transaction.category} ·{" "}
+                        {transaction.category || "Tanpa kategori"} ·{" "}
                         {formatDate(transaction.transaction_date)}
                       </p>
+
                       <p className="mt-1 text-xs text-slate-500">
                         {transaction.type === "transfer"
                           ? `${getWalletName(transaction.wallet_id)} → ${
@@ -948,7 +1444,10 @@ export default function Home() {
                       : transaction.type === "expense"
                         ? "-"
                         : "⇄ "}
-                    {formatRupiah(Number(transaction.amount))}
+
+                    {formatRupiah(
+                      Number(transaction.amount || 0)
+                    )}
                   </p>
                 </div>
               ))}
@@ -976,6 +1475,7 @@ export default function Home() {
               }`}
             >
               <span className="text-lg">{item.icon}</span>
+
               <span className="w-full truncate text-center">
                 {item.label}
               </span>
