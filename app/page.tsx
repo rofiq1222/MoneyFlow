@@ -286,15 +286,15 @@ export default function Home() {
 
   // TRANSAKSI PERIODE GAJI BERJALAN
   const currentTransactions = useMemo(
-    () =>
-      transactions.filter(
-        (item) =>
-          item.transaction_date >= cycleStart &&
-          item.transaction_date <= cycleEnd &&
-          item.transaction_date <= today
-      ),
-    [transactions, cycleStart, cycleEnd, today]
-  );
+  () =>
+    transactions.filter(
+      (item) =>
+        item.transaction_date >= cycleStart &&
+        item.transaction_date <= cycleEnd &&
+        item.transaction_date <= today
+    ),
+  [transactions, cycleStart, cycleEnd, today]
+);
 
   const totalIncome = currentTransactions
     .filter((item) => item.type === "income")
@@ -433,98 +433,109 @@ export default function Home() {
 
   // GRAFIK MINGGUAN: LIMA MINGGU KALENDER TERAKHIR
   const weeklyChart = useMemo<ChartItem[]>(() => {
-    const currentDate = today
-      ? new Date(today + "T00:00:00")
-      : new Date();
+  const currentDate = today
+    ? new Date(today + "T00:00:00")
+    : new Date();
 
-    const currentWeekStart = getWeekStart(currentDate);
+  const currentWeekStart = getWeekStart(currentDate);
 
-    const weeks: ChartItem[] = Array.from({ length: 5 }, (_, index) => {
-      const start = new Date(currentWeekStart);
-      start.setDate(start.getDate() - (4 - index) * 7);
+  const weeks: ChartItem[] = Array.from({ length: 5 }, (_, index) => {
+    const start = new Date(currentWeekStart);
+    start.setDate(start.getDate() - (4 - index) * 7);
 
-      return {
-        label: `${start.getDate()} ${start.toLocaleDateString("id-ID", {
-          month: "short",
-        })}`,
-        income: 0,
-        expense: 0,
-      };
+    const end = new Date(start);
+    end.setDate(end.getDate() + 6);
+
+    const startLabel = start.toLocaleDateString("id-ID", {
+      day: "numeric",
+      month: "short",
     });
 
-    transactions.forEach((item) => {
-      const transactionDate = new Date(
-        item.transaction_date + "T00:00:00"
-      );
-
-      const difference = Math.floor(
-        (currentWeekStart.getTime() -
-          getWeekStart(transactionDate).getTime()) /
-          604800000
-      );
-
-      const index = 4 - difference;
-
-      if (index < 0 || index > 4) return;
-
-      if (item.type === "income") {
-        weeks[index].income += Number(item.amount || 0);
-      }
-
-      if (item.type === "expense") {
-        weeks[index].expense += Number(item.amount || 0);
-      }
+    const endLabel = end.toLocaleDateString("id-ID", {
+      day: "numeric",
+      month: "short",
     });
 
-    return weeks;
-  }, [transactions, today]);
+    return {
+      label: `${startLabel}–${endLabel}`,
+      income: 0,
+      expense: 0,
+    };
+  });
+
+  transactions.forEach((item) => {
+    const transactionDate = new Date(
+      item.transaction_date + "T00:00:00"
+    );
+
+    const difference = Math.floor(
+      (currentWeekStart.getTime() -
+        getWeekStart(transactionDate).getTime()) /
+        604800000
+    );
+
+    const index = 4 - difference;
+
+    if (index < 0 || index > 4) return;
+
+    if (item.type === "income") {
+      weeks[index].income += Number(item.amount || 0);
+    }
+
+    if (item.type === "expense") {
+      weeks[index].expense += Number(item.amount || 0);
+    }
+  });
+
+  return weeks;
+}, [transactions, today]);
 
   // GRAFIK BULANAN: ENAM BULAN TERAKHIR
   const monthlyChart = useMemo<ChartItem[]>(() => {
-    const currentDate = today
-      ? new Date(today + "T00:00:00")
-      : new Date();
+  const currentDate = today
+    ? new Date(today + "T00:00:00")
+    : new Date();
 
-    const months: ChartItem[] = Array.from({ length: 6 }, (_, index) => {
-      const date = new Date(
-        currentDate.getFullYear(),
-        currentDate.getMonth() - 5 + index,
-        1
-      );
+  const months: ChartItem[] = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(
+      currentDate.getFullYear(),
+      currentDate.getMonth() - 5 + index,
+      1
+    );
 
-      return {
-        label: date.toLocaleDateString("id-ID", {
-          month: "short",
-          year: "2-digit",
-        }),
-        income: 0,
-        expense: 0,
-      };
-    });
+    return {
+      label: date.toLocaleDateString("id-ID", {
+        month: "short",
+        year: "2-digit",
+      }),
+      income: 0,
+      expense: 0,
+    };
+  });
 
-    transactions.forEach((item) => {
-      const date = new Date(item.transaction_date + "T00:00:00");
+  transactions.forEach((item) => {
+    const date = new Date(item.transaction_date + "T00:00:00");
 
-      const monthDifference =
-        (currentDate.getFullYear() - date.getFullYear()) * 12 +
-        currentDate.getMonth() -
-        date.getMonth();
+    const monthDifference =
+      (currentDate.getFullYear() - date.getFullYear()) * 12 +
+      currentDate.getMonth() -
+      date.getMonth();
 
-      const index = 5 - monthDifference;
+    const index = 5 - monthDifference;
 
-      if (index < 0 || index > 5) return;
+    if (index < 0 || index > 5) return;
 
-      if (item.type === "income") {
-        months[index].income += Number(item.amount || 0);
-      }
+    if (item.type === "income") {
+      months[index].income += Number(item.amount || 0);
+    }
 
-      if (item.type === "expense") {
-        months[index].expense += Number(item.amount || 0);
-      }
-    });
+    if (item.type === "expense") {
+      months[index].expense += Number(item.amount || 0);
+    }
+  });
 
-    return months;
-  }, [transactions, today]);
+  return months;
+}, [transactions, today]);
 
   // GRAFIK PERIODE GAJI: DIKELOMPOKKAN PER MINGGU
   const payCycleChart = useMemo<ChartItem[]>(() => {
@@ -1054,7 +1065,7 @@ export default function Home() {
                 </p>
               </div>
 
-              <div className="flex flex-wrap rounded-xl bg-slate-100 p-1">
+              <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
                 {(["Mingguan", "Bulanan", "Periode Gaji"] as ChartPeriod[]).map(
                   (period) => (
                     <button
