@@ -95,6 +95,10 @@ export default function BudgetPage() {
   const [message, setMessage] = useState("");
   const [expandedHistory, setExpandedHistory] = useState<string[]>([]);
 
+  // Tanggal hari ini baru dibaca setelah komponen dimuat.
+  // Ini mencegah error prerender Next.js.
+  const [today, setToday] = useState("");
+
   async function loadData() {
     setLoading(true);
 
@@ -142,6 +146,7 @@ export default function BudgetPage() {
   }
 
   useEffect(() => {
+    setToday(getToday());
     loadData();
   }, []);
 
@@ -170,7 +175,7 @@ export default function BudgetPage() {
   }
 
   function getStatus(period: BudgetPeriod) {
-    const today = getToday();
+    if (!today) return "Memuat...";
 
     if (today < period.start_date) return "Akan Datang";
     if (today > period.end_date) return "Selesai";
@@ -200,7 +205,7 @@ export default function BudgetPage() {
       return "bg-orange-100 text-orange-700";
     }
 
-    if (status === "Selesai") {
+    if (status === "Selesai" || status === "Memuat...") {
       return "bg-gray-100 text-gray-600";
     }
 
@@ -480,30 +485,31 @@ export default function BudgetPage() {
   }
 
   // RINGKASAN ANGGARAN AKTIF
-  const today = getToday();
+  // Ringkasan baru dihitung setelah tanggal hari ini tersedia.
+  const activeSummaries: BudgetSummary[] = !today
+    ? []
+    : budgets.flatMap((budget) => {
+        const activePeriod = getBudgetPeriods(budget.id).find(
+          (period) =>
+            today >= period.start_date && today <= period.end_date
+        );
 
-  const activeSummaries: BudgetSummary[] = budgets.flatMap((budget) => {
-    const activePeriod = getBudgetPeriods(budget.id).find(
-      (period) =>
-        today >= period.start_date && today <= period.end_date
-    );
+        if (!activePeriod) return [];
 
-    if (!activePeriod) return [];
+        const spent = getSpent(activePeriod);
+        const limit = Number(activePeriod.amount);
 
-    const spent = getSpent(activePeriod);
-    const limit = Number(activePeriod.amount);
-
-    return [
-      {
-        budget,
-        period: activePeriod,
-        spent,
-        limit,
-        remaining: limit - spent,
-        percentage: getPercentage(spent, limit),
-      },
-    ];
-  });
+        return [
+          {
+            budget,
+            period: activePeriod,
+            spent,
+            limit,
+            remaining: limit - spent,
+            percentage: getPercentage(spent, limit),
+          },
+        ];
+      });
 
   const totalActiveLimit = activeSummaries.reduce(
     (total, item) => total + item.limit,
@@ -581,33 +587,27 @@ export default function BudgetPage() {
               Ringkasan Anggaran Aktif
             </h2>
             <span className="text-xs text-gray-500">
-              {activeSummaries.length} anggaran aktif
+              {today ? `${activeSummaries.length} anggaran aktif` : "Memuat..."}
             </span>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl bg-white p-5 shadow-sm">
-              <p className="text-sm text-gray-500">
-                Total Anggaran
-              </p>
+              <p className="text-sm text-gray-500">Total Anggaran</p>
               <p className="mt-2 text-xl font-bold">
                 {formatRupiah(totalActiveLimit)}
               </p>
             </div>
 
             <div className="rounded-xl bg-white p-5 shadow-sm">
-              <p className="text-sm text-gray-500">
-                Total Pengeluaran
-              </p>
+              <p className="text-sm text-gray-500">Total Pengeluaran</p>
               <p className="mt-2 text-xl font-bold text-orange-600">
                 {formatRupiah(totalActiveSpent)}
               </p>
             </div>
 
             <div className="rounded-xl bg-white p-5 shadow-sm">
-              <p className="text-sm text-gray-500">
-                Sisa Anggaran
-              </p>
+              <p className="text-sm text-gray-500">Sisa Anggaran</p>
               <p
                 className={`mt-2 text-xl font-bold ${
                   totalActiveRemaining < 0
@@ -620,9 +620,7 @@ export default function BudgetPage() {
             </div>
 
             <div className="rounded-xl bg-white p-5 shadow-sm">
-              <p className="text-sm text-gray-500">
-                Penggunaan Anggaran
-              </p>
+              <p className="text-sm text-gray-500">Penggunaan Anggaran</p>
               <p className="mt-2 text-xl font-bold">
                 {Math.round(totalActivePercentage)}%
               </p>
@@ -641,7 +639,7 @@ export default function BudgetPage() {
         </section>
 
         {/* PERINGATAN PINTAR */}
-        {!loading && activeSummaries.length > 0 && (
+        {!loading && today && activeSummaries.length > 0 && (
           <section className="mb-8 space-y-3">
             {exceededBudgets.length > 0 && (
               <div className="rounded-xl border border-red-200 bg-red-50 p-4">
@@ -649,8 +647,8 @@ export default function BudgetPage() {
                   Anggaran terlampaui!
                 </div>
                 <p className="mt-1 text-sm text-red-700">
-                  {exceededBudgets.map((item) => item.budget.name).join(", ")}
-                  {" "}sudah mencapai atau melewati batas anggaran.
+                  {exceededBudgets.map((item) => item.budget.name).join(", ")}{" "}
+                  sudah mencapai atau melewati batas anggaran.
                 </p>
               </div>
             )}
@@ -661,8 +659,8 @@ export default function BudgetPage() {
                   Hampir mencapai batas anggaran
                 </div>
                 <p className="mt-1 text-sm text-orange-700">
-                  {almostBudgets.map((item) => item.budget.name).join(", ")}
-                  {" "}sudah menggunakan minimal 90% anggarannya.
+                  {almostBudgets.map((item) => item.budget.name).join(", ")}{" "}
+                  sudah menggunakan minimal 90% anggarannya.
                 </p>
               </div>
             )}
@@ -696,7 +694,7 @@ export default function BudgetPage() {
         )}
 
         {/* ANALISIS KATEGORI */}
-        {!loading && (
+        {!loading && today && (
           <section className="mb-8 rounded-2xl bg-white p-6 shadow-sm">
             <h2 className="text-xl font-semibold">
               Analisis Pengeluaran per Kategori
@@ -1043,18 +1041,14 @@ export default function BudgetPage() {
 
                     <div className="mt-5 grid grid-cols-2 gap-3">
                       <div>
-                        <p className="text-xs text-gray-500">
-                          Pengeluaran
-                        </p>
+                        <p className="text-xs text-gray-500">Pengeluaran</p>
                         <p className="mt-1 font-semibold">
                           {formatRupiah(spent)}
                         </p>
                       </div>
 
                       <div>
-                        <p className="text-xs text-gray-500">
-                          Sisa Anggaran
-                        </p>
+                        <p className="text-xs text-gray-500">Sisa Anggaran</p>
                         <p
                           className={`mt-1 font-semibold ${
                             remaining < 0
@@ -1137,9 +1131,7 @@ export default function BudgetPage() {
                               </p>
 
                               <div className="mt-2 flex justify-between text-sm">
-                                <span className="text-gray-500">
-                                  Terpakai
-                                </span>
+                                <span className="text-gray-500">Terpakai</span>
                                 <span className="font-medium">
                                   {formatRupiah(periodSpent)}
                                 </span>
