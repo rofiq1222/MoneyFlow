@@ -144,6 +144,7 @@ export default function Home() {
   const [cycleStart, setCycleStart] = useState("");
   const [cycleEnd, setCycleEnd] = useState("");
   const [today, setToday] = useState("");
+
   const [chartPeriod, setChartPeriod] = useState<ChartPeriod>("Mingguan");
 
   async function handleLogout() {
@@ -176,7 +177,6 @@ export default function Home() {
       const cycle = getPayCycle();
       const currentDate = toISO(now);
 
-      // Ambil transaksi enam bulan terakhir untuk kebutuhan grafik.
       const historyStart = toISO(
         new Date(now.getFullYear(), now.getMonth() - 5, 1)
       );
@@ -286,15 +286,15 @@ export default function Home() {
 
   // TRANSAKSI PERIODE GAJI BERJALAN
   const currentTransactions = useMemo(
-  () =>
-    transactions.filter(
-      (item) =>
-        item.transaction_date >= cycleStart &&
-        item.transaction_date <= cycleEnd &&
-        item.transaction_date <= today
-    ),
-  [transactions, cycleStart, cycleEnd, today]
-);
+    () =>
+      transactions.filter(
+        (item) =>
+          item.transaction_date >= cycleStart &&
+          item.transaction_date <= cycleEnd &&
+          item.transaction_date <= today
+      ),
+    [transactions, cycleStart, cycleEnd, today]
+  );
 
   const totalIncome = currentTransactions
     .filter((item) => item.type === "income")
@@ -433,109 +433,108 @@ export default function Home() {
 
   // GRAFIK MINGGUAN: LIMA MINGGU KALENDER TERAKHIR
   const weeklyChart = useMemo<ChartItem[]>(() => {
-  const currentDate = today
-    ? new Date(today + "T00:00:00")
-    : new Date();
+    if (!today) return [];
 
-  const currentWeekStart = getWeekStart(currentDate);
+    const currentDate = new Date(today + "T00:00:00");
+    const currentWeekStart = getWeekStart(currentDate);
 
-  const weeks: ChartItem[] = Array.from({ length: 5 }, (_, index) => {
-    const start = new Date(currentWeekStart);
-    start.setDate(start.getDate() - (4 - index) * 7);
+    const weeks: ChartItem[] = Array.from({ length: 5 }, (_, index) => {
+      const start = new Date(currentWeekStart);
+      start.setDate(start.getDate() - (4 - index) * 7);
 
-    const end = new Date(start);
-    end.setDate(end.getDate() + 6);
+      const end = new Date(start);
+      end.setDate(end.getDate() + 6);
 
-    const startLabel = start.toLocaleDateString("id-ID", {
-      day: "numeric",
-      month: "short",
+      const startLabel = start.toLocaleDateString("id-ID", {
+        day: "numeric",
+        month: "short",
+      });
+
+      const endLabel = end.toLocaleDateString("id-ID", {
+        day: "numeric",
+        month: "short",
+      });
+
+      return {
+        label: `${startLabel}–${endLabel}`,
+        income: 0,
+        expense: 0,
+      };
     });
 
-    const endLabel = end.toLocaleDateString("id-ID", {
-      day: "numeric",
-      month: "short",
+    transactions.forEach((item) => {
+      const transactionDate = new Date(
+        item.transaction_date + "T00:00:00"
+      );
+
+      const difference = Math.floor(
+        (currentWeekStart.getTime() -
+          getWeekStart(transactionDate).getTime()) /
+          604800000
+      );
+
+      const index = 4 - difference;
+
+      if (index < 0 || index > 4) return;
+
+      if (item.type === "income") {
+        weeks[index].income += Number(item.amount || 0);
+      }
+
+      if (item.type === "expense") {
+        weeks[index].expense += Number(item.amount || 0);
+      }
     });
 
-    return {
-      label: `${startLabel}–${endLabel}`,
-      income: 0,
-      expense: 0,
-    };
-  });
-
-  transactions.forEach((item) => {
-    const transactionDate = new Date(
-      item.transaction_date + "T00:00:00"
-    );
-
-    const difference = Math.floor(
-      (currentWeekStart.getTime() -
-        getWeekStart(transactionDate).getTime()) /
-        604800000
-    );
-
-    const index = 4 - difference;
-
-    if (index < 0 || index > 4) return;
-
-    if (item.type === "income") {
-      weeks[index].income += Number(item.amount || 0);
-    }
-
-    if (item.type === "expense") {
-      weeks[index].expense += Number(item.amount || 0);
-    }
-  });
-
-  return weeks;
-}, [transactions, today]);
+    return weeks;
+  }, [transactions, today]);
 
   // GRAFIK BULANAN: ENAM BULAN TERAKHIR
   const monthlyChart = useMemo<ChartItem[]>(() => {
-  const currentDate = today
-    ? new Date(today + "T00:00:00")
-    : new Date();
+    if (!today) return [];
 
-  const months: ChartItem[] = Array.from({ length: 6 }, (_, index) => {
-    const date = new Date(
-      currentDate.getFullYear(),
-      currentDate.getMonth() - 5 + index,
-      1
-    );
+    const currentDate = new Date(today + "T00:00:00");
 
-    return {
-      label: date.toLocaleDateString("id-ID", {
-        month: "short",
-        year: "2-digit",
-      }),
-      income: 0,
-      expense: 0,
-    };
-  });
+    const months: ChartItem[] = Array.from({ length: 6 }, (_, index) => {
+      const date = new Date(
+        currentDate.getFullYear(),
+        currentDate.getMonth() - 5 + index,
+        1
+      );
 
-  transactions.forEach((item) => {
-    const date = new Date(item.transaction_date + "T00:00:00");
+      return {
+        label: date.toLocaleDateString("id-ID", {
+          month: "short",
+          year: "2-digit",
+        }),
+        income: 0,
+        expense: 0,
+      };
+    });
 
-    const monthDifference =
-      (currentDate.getFullYear() - date.getFullYear()) * 12 +
-      currentDate.getMonth() -
-      date.getMonth();
+    transactions.forEach((item) => {
+      const date = new Date(item.transaction_date + "T00:00:00");
 
-    const index = 5 - monthDifference;
+      const monthDifference =
+        (currentDate.getFullYear() - date.getFullYear()) * 12 +
+        currentDate.getMonth() -
+        date.getMonth();
 
-    if (index < 0 || index > 5) return;
+      const index = 5 - monthDifference;
 
-    if (item.type === "income") {
-      months[index].income += Number(item.amount || 0);
-    }
+      if (index < 0 || index > 5) return;
 
-    if (item.type === "expense") {
-      months[index].expense += Number(item.amount || 0);
-    }
-  });
+      if (item.type === "income") {
+        months[index].income += Number(item.amount || 0);
+      }
 
-  return months;
-}, [transactions, today]);
+      if (item.type === "expense") {
+        months[index].expense += Number(item.amount || 0);
+      }
+    });
+
+    return months;
+  }, [transactions, today]);
 
   // GRAFIK PERIODE GAJI: DIKELOMPOKKAN PER MINGGU
   const payCycleChart = useMemo<ChartItem[]>(() => {
