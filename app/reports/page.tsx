@@ -2,6 +2,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import ExcelJS from "exceljs";
 import { createClient } from "@/utils/supabase/client";
 
 type Transaction = {
@@ -36,6 +37,7 @@ const formatRupiah = (value: number) =>
   }).format(value);
 
 const today = new Date();
+
 const localDate = (date: Date) => {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -44,16 +46,19 @@ const localDate = (date: Date) => {
 };
 
 export default function ReportsPage() {
-  const supabase = createClient();
+  const [supabase] = useState(() => createClient());
 
   const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
 
   const [startDate, setStartDate] = useState(localDate(firstDay));
   const [endDate, setEndDate] = useState(localDate(today));
+
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [investments, setInvestments] = useState<Investment[]>([]);
+
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
   useEffect(() => {
@@ -115,12 +120,14 @@ export default function ReportsPage() {
 
     if (walletResult.error) {
       setErrorMessage(walletResult.error.message);
+      setWallets([]);
     } else {
       setWallets((walletResult.data || []) as Wallet[]);
     }
 
     if (investmentResult.error) {
       setErrorMessage(investmentResult.error.message);
+      setInvestments([]);
     } else {
       setInvestments((investmentResult.data || []) as Investment[]);
     }
@@ -205,90 +212,491 @@ export default function ReportsPage() {
     });
   }, [wallets, transactions]);
 
-  function downloadCSV() {
-    const rows: string[][] = [
-      ["LAPORAN KEUANGAN MONEYFLOW"],
-      ["Periode", `${startDate} sampai ${endDate}`],
-      [],
-      ["RINGKASAN"],
-      ["Total Pemasukan", String(income)],
-      ["Total Pengeluaran", String(expense)],
-      ["Arus Kas Bersih", String(cashFlow)],
-      ["Total Transfer", String(transfer)],
-      [],
-      ["RINCIAN TRANSAKSI"],
-      [
+  async function downloadExcel() {
+    if (loading || exporting) return;
+
+    setExporting(true);
+
+    try {
+      const workbook = new ExcelJS.Workbook();
+
+      workbook.creator = "MoneyFlow";
+      workbook.subject = "Laporan Keuangan Pribadi";
+      workbook.title = "Laporan Keuangan MoneyFlow";
+      workbook.company = "MoneyFlow";
+      workbook.created = new Date();
+
+      const currencyFormat = '"Rp" #,##0;[Red]-"Rp" #,##0';
+      const headerColor = "FF1F4E78";
+      const lightBlue = "FFD9EAF7";
+      const borderColor = "FFD9E1F2";
+
+      function addTitle(
+        sheet: ExcelJS.Worksheet,
+        title: string,
+        columnCount: number
+      ) {
+        sheet.mergeCells(1, 1, 1, columnCount);
+
+        const cell = sheet.getCell(1, 1);
+        cell.value = title;
+        cell.font = {
+          name: "Arial",
+          size: 16,
+          bold: true,
+          color: { argb: "FFFFFFFF" },
+        };
+        cell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: { argb: headerColor },
+        };
+        cell.alignment = {
+          horizontal: "center",
+          vertical: "middle",
+        };
+
+        sheet.getRow(1).height = 35;
+      }
+
+      function styleHeader(
+        sheet: ExcelJS.Worksheet,
+        rowNumber: number
+      ) {
+        const row = sheet.getRow(rowNumber);
+
+        row.height = 25;
+
+        row.eachCell((cell) => {
+          cell.font = {
+            name: "Arial",
+            bold: true,
+            color: { argb: "FFFFFFFF" },
+          };
+
+          cell.fill = {
+            type: "pattern",
+            pattern: "solid",
+            fgColor: { argb: headerColor },
+          };
+
+          cell.alignment = {
+            horizontal: "center",
+            vertical: "middle",
+            wrapText: true,
+          };
+
+          cell.border = {
+            bottom: {
+              style: "thin",
+              color: { argb: borderColor },
+            },
+          };
+        });
+      }
+
+      function styleDataRows(
+        sheet: ExcelJS.Worksheet,
+        startRow: number,
+        endRow: number,
+        columnCount: number
+      ) {
+        for (let rowNumber = startRow; rowNumber <= endRow; rowNumber++) {
+          const row = sheet.getRow(rowNumber);
+
+          row.height = 22;
+
+          for (let col = 1; col <= columnCount; col++) {
+            const cell = row.getCell(col);
+
+            cell.font = {
+              name: "Arial",
+              size: 10,
+              color: { argb: "FF333333" },
+            };
+
+            cell.alignment = {
+              vertical: "middle",
+            };
+
+            cell.border = {
+              bottom: {
+                style: "hair",
+                color: { argb: borderColor },
+              },
+            };
+
+            if (rowNumber % 2 === 0) {
+              cell.fill = {
+                type: "pattern",
+                pattern: "solid",
+                fgColor: { argb: "FFF3F6FA" },
+              };
+            }
+          }
+        }
+      }
+
+      function finishSheet(sheet: ExcelJS.Worksheet) {
+        sheet.eachRow((row) => {
+          row.eachCell((cell) => {
+            if (!cell.alignment?.vertical) {
+              cell.alignment = {
+                ...cell.alignment,
+                vertical: "middle",
+              };
+            }
+          });
+        });
+
+        sheet.properties.defaultRowHeight = 21;
+      }
+
+      // ==================================
+      // SHEET 1: RINGKASAN
+      // ==================================
+
+      const summarySheet = workbook.addWorksheet("Ringkasan");
+
+      summarySheet.columns = [
+        { width: 36 },
+        { width: 28 },
+      ];
+
+      addTitle(summarySheet, "LAPORAN KEUANGAN MONEYFLOW", 2);
+
+      summarySheet.addRow([]);
+      summarySheet.addRow(["Periode Laporan", `${startDate} sampai ${endDate}`]);
+      summarySheet.addRow([]);
+      summarySheet.addRow(["RINGKASAN KEUANGAN", "NILAI"]);
+
+      styleHeader(summarySheet, 5);
+
+      const summaryRows = [
+        ["Total Pemasukan", income],
+        ["Total Pengeluaran", expense],
+        ["Arus Kas Bersih", cashFlow],
+        ["Total Transfer", transfer],
+        ["Total Modal Investasi", totalInvested],
+        ["Nilai Investasi Saat Ini", totalInvestmentValue],
+        ["Keuntungan / Kerugian Investasi", investmentProfit],
+      ];
+
+      summaryRows.forEach(([label, amount]) => {
+        summarySheet.addRow([label, amount]);
+      });
+
+      styleDataRows(summarySheet, 6, 12, 2);
+
+      for (let row = 6; row <= 12; row++) {
+        summarySheet.getCell(row, 2).numFmt = currencyFormat;
+        summarySheet.getCell(row, 2).font = {
+          name: "Arial",
+          bold: true,
+          color: { argb: "FF1F2937" },
+        };
+      }
+
+      summarySheet.getCell("A6").font = {
+        bold: true,
+        color: { argb: "FF15803D" },
+      };
+
+      summarySheet.getCell("A7").font = {
+        bold: true,
+        color: { argb: "FFDC2626" },
+      };
+
+      summarySheet.getCell("A8").font = {
+        bold: true,
+        color: { argb: "FF2563EB" },
+      };
+
+      summarySheet.views = [{ state: "frozen", ySplit: 5 }];
+
+      // ==================================
+      // SHEET 2: TRANSAKSI
+      // ==================================
+
+      const transactionSheet = workbook.addWorksheet("Transaksi");
+
+      transactionSheet.columns = [
+        { width: 16 },
+        { width: 18 },
+        { width: 20 },
+        { width: 35 },
+        { width: 23 },
+        { width: 23 },
+        { width: 22 },
+      ];
+
+      addTitle(transactionSheet, "RINCIAN TRANSAKSI MONEYFLOW", 7);
+
+      transactionSheet.addRow([]);
+      transactionSheet.addRow([
         "Tanggal",
         "Jenis",
         "Kategori",
         "Keterangan",
-        "Dompet",
+        "Dompet Asal",
+        "Dompet Tujuan",
         "Jumlah",
-      ],
-      ...transactions.map((item) => [
-        item.transaction_date,
-        item.type === "income"
-          ? "Pemasukan"
-          : item.type === "expense"
-            ? "Pengeluaran"
-            : "Transfer",
-        item.category || "-",
-        item.description || "-",
-        wallets.find((wallet) => wallet.id === item.wallet_id)?.name || "-",
-        String(Number(item.amount)),
-      ]),
-      [],
-      ["PENGELUARAN PER KATEGORI"],
-      ["Kategori", "Jumlah"],
-      ...categorySummary.map(([category, amount]) => [
-        category,
-        String(amount),
-      ]),
-      [],
-      ["RINGKASAN DOMPET"],
-      ["Dompet", "Pemasukan", "Pengeluaran", "Selisih"],
-      ...walletSummary.map((wallet) => [
-        wallet.name,
-        String(wallet.income),
-        String(wallet.expense),
-        String(wallet.difference),
-      ]),
-      [],
-      ["RINGKASAN INVESTASI"],
-      ["Nama", "Jenis", "Modal", "Nilai Sekarang", "Untung/Rugi"],
-      ...investments.map((item) => [
-        item.name,
-        item.investment_type,
-        String(Number(item.invested_amount)),
-        String(Number(item.current_value)),
-        String(
-          Number(item.current_value) - Number(item.invested_amount)
-        ),
-      ]),
-    ];
+      ]);
 
-    const csv = "\uFEFF" + rows
-      .map((row) =>
-        row
-          .map((cell) => `"${String(cell).replace(/"/g, '""')}"`)
-          .join(",")
-      )
-      .join("\r\n");
+      styleHeader(transactionSheet, 3);
 
-    const blob = new Blob([csv], {
-      type: "text/csv;charset=utf-8;",
-    });
+      transactions.forEach((item) => {
+        const sourceWallet =
+          wallets.find((wallet) => wallet.id === item.wallet_id)?.name || "-";
 
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `Laporan-MoneyFlow-${startDate}-${endDate}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+        const destinationWallet = item.to_wallet_id
+          ? wallets.find((wallet) => wallet.id === item.to_wallet_id)?.name || "-"
+          : "-";
+
+        transactionSheet.addRow([
+          item.transaction_date,
+          item.type === "income"
+            ? "Pemasukan"
+            : item.type === "expense"
+              ? "Pengeluaran"
+              : "Transfer",
+          item.category || "-",
+          item.description || "-",
+          sourceWallet,
+          destinationWallet,
+          Number(item.amount),
+        ]);
+      });
+
+      if (transactions.length > 0) {
+        styleDataRows(
+          transactionSheet,
+          4,
+          3 + transactions.length,
+          7
+        );
+
+        transactionSheet.getColumn(7).numFmt = currencyFormat;
+
+        transactionSheet.autoFilter = {
+          from: "A3",
+          to: "G3",
+        };
+      }
+
+      transactionSheet.views = [{ state: "frozen", ySplit: 3 }];
+
+      if (transactions.length === 0) {
+        transactionSheet.addRow([
+          "Belum ada transaksi pada periode ini.",
+        ]);
+      }
+
+      // ==================================
+      // SHEET 3: KATEGORI
+      // ==================================
+
+      const categorySheet = workbook.addWorksheet("Kategori");
+
+      categorySheet.columns = [
+        { width: 32 },
+        { width: 28 },
+      ];
+
+      addTitle(categorySheet, "PENGELUARAN PER KATEGORI", 2);
+
+      categorySheet.addRow([]);
+      categorySheet.addRow(["Kategori", "Jumlah Pengeluaran"]);
+
+      styleHeader(categorySheet, 3);
+
+      categorySummary.forEach(([category, amount]) => {
+        categorySheet.addRow([category, amount]);
+      });
+
+      if (categorySummary.length > 0) {
+        styleDataRows(
+          categorySheet,
+          4,
+          3 + categorySummary.length,
+          2
+        );
+
+        categorySheet.getColumn(2).numFmt = currencyFormat;
+        categorySheet.autoFilter = {
+          from: "A3",
+          to: "B3",
+        };
+      } else {
+        categorySheet.addRow(["Belum ada pengeluaran.", 0]);
+      }
+
+      categorySheet.views = [{ state: "frozen", ySplit: 3 }];
+
+      // ==================================
+      // SHEET 4: DOMPET
+      // ==================================
+
+      const walletSheet = workbook.addWorksheet("Dompet");
+
+      walletSheet.columns = [
+        { width: 30 },
+        { width: 24 },
+        { width: 24 },
+        { width: 24 },
+      ];
+
+      addTitle(walletSheet, "RINGKASAN DOMPET", 4);
+
+      walletSheet.addRow([]);
+      walletSheet.addRow([
+        "Nama Dompet",
+        "Pemasukan",
+        "Pengeluaran",
+        "Selisih",
+      ]);
+
+      styleHeader(walletSheet, 3);
+
+      walletSummary.forEach((wallet) => {
+        walletSheet.addRow([
+          wallet.name,
+          wallet.income,
+          wallet.expense,
+          wallet.difference,
+        ]);
+      });
+
+      if (walletSummary.length > 0) {
+        styleDataRows(
+          walletSheet,
+          4,
+          3 + walletSummary.length,
+          4
+        );
+
+        for (let col = 2; col <= 4; col++) {
+          walletSheet.getColumn(col).numFmt = currencyFormat;
+        }
+
+        walletSheet.autoFilter = {
+          from: "A3",
+          to: "D3",
+        };
+      } else {
+        walletSheet.addRow(["Belum ada dompet.", 0, 0, 0]);
+      }
+
+      walletSheet.views = [{ state: "frozen", ySplit: 3 }];
+
+      // ==================================
+      // SHEET 5: INVESTASI
+      // ==================================
+
+      const investmentSheet = workbook.addWorksheet("Investasi");
+
+      investmentSheet.columns = [
+        { width: 30 },
+        { width: 23 },
+        { width: 24 },
+        { width: 24 },
+        { width: 24 },
+      ];
+
+      addTitle(investmentSheet, "RINGKASAN INVESTASI MONEYFLOW", 5);
+
+      investmentSheet.addRow([]);
+      investmentSheet.addRow([
+        "Nama Investasi",
+        "Jenis",
+        "Modal",
+        "Nilai Sekarang",
+        "Untung / Rugi",
+      ]);
+
+      styleHeader(investmentSheet, 3);
+
+      investments.forEach((item) => {
+        const invested = Number(item.invested_amount || 0);
+        const current = Number(item.current_value || 0);
+
+        investmentSheet.addRow([
+          item.name,
+          item.investment_type,
+          invested,
+          current,
+          current - invested,
+        ]);
+      });
+
+      if (investments.length > 0) {
+        styleDataRows(
+          investmentSheet,
+          4,
+          3 + investments.length,
+          5
+        );
+
+        for (let col = 3; col <= 5; col++) {
+          investmentSheet.getColumn(col).numFmt = currencyFormat;
+        }
+
+        investmentSheet.autoFilter = {
+          from: "A3",
+          to: "E3",
+        };
+      } else {
+        investmentSheet.addRow([
+          "Belum ada investasi.",
+          "-",
+          0,
+          0,
+          0,
+        ]);
+      }
+
+      investmentSheet.views = [{ state: "frozen", ySplit: 3 }];
+
+      // ==================================
+      // FORMAT AKHIR
+      // ==================================
+
+      workbook.eachSheet((sheet) => {
+        finishSheet(sheet);
+      });
+
+      // ==================================
+      // DOWNLOAD FILE XLSX
+      // ==================================
+
+      const buffer = await workbook.xlsx.writeBuffer();
+
+      const blob = new Blob([new Uint8Array(buffer)], {
+        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+
+      link.href = url;
+      link.download = `Laporan-MoneyFlow-${startDate}-${endDate}.xlsx`;
+
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      console.error("Gagal mengekspor Excel:", error);
+      alert("Gagal membuat file Excel. Silakan coba kembali.");
+    } finally {
+      setExporting(false);
+    }
   }
 
   const cardStyle =
     "rounded-2xl border border-gray-200 bg-white p-5 shadow-sm";
+
   const mutedText = "text-sm text-gray-500";
 
   return (
@@ -304,11 +712,13 @@ export default function ReportsPage() {
 
           <div className="flex flex-wrap gap-2">
             <button
-              onClick={downloadCSV}
-              disabled={loading || transactions.length === 0}
+              onClick={() => void downloadExcel()}
+              disabled={loading || exporting}
               className="rounded-xl bg-green-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              ↓ Ekspor CSV / Excel
+              {exporting
+                ? "Menyiapkan Excel..."
+                : "↓ Ekspor Excel (.xlsx)"}
             </button>
 
             <button
@@ -457,6 +867,7 @@ export default function ReportsPage() {
                         className="border-b border-gray-100 pb-3 last:border-0"
                       >
                         <p className="mb-2 font-semibold">{wallet.name}</p>
+
                         <div className="grid grid-cols-2 gap-2 text-sm">
                           <div>
                             <p className="text-xs text-gray-500">Pemasukan</p>
@@ -464,6 +875,7 @@ export default function ReportsPage() {
                               {formatRupiah(wallet.income)}
                             </p>
                           </div>
+
                           <div>
                             <p className="text-xs text-gray-500">
                               Pengeluaran
@@ -490,12 +902,14 @@ export default function ReportsPage() {
                     {formatRupiah(totalInvested)}
                   </p>
                 </div>
+
                 <div>
                   <p className={mutedText}>Nilai Sekarang</p>
                   <p className="mt-1 font-bold">
                     {formatRupiah(totalInvestmentValue)}
                   </p>
                 </div>
+
                 <div>
                   <p className={mutedText}>Untung / Rugi</p>
                   <p
@@ -522,6 +936,7 @@ export default function ReportsPage() {
                         <th className="p-3">Untung/Rugi</th>
                       </tr>
                     </thead>
+
                     <tbody>
                       {investments.map((item) => {
                         const profit =
@@ -565,6 +980,7 @@ export default function ReportsPage() {
             <section className={cardStyle}>
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-bold">Riwayat Transaksi</h2>
+
                 <span className="text-sm text-gray-500">
                   {transactions.length} transaksi
                 </span>
@@ -587,21 +1003,26 @@ export default function ReportsPage() {
                         <th className="p-3 text-right">Jumlah</th>
                       </tr>
                     </thead>
+
                     <tbody>
                       {transactions.map((item) => (
                         <tr key={item.id} className="border-b last:border-0">
                           <td className="whitespace-nowrap p-3">
                             {item.transaction_date}
                           </td>
+
                           <td className="p-3">
                             {item.description || "-"}
                           </td>
+
                           <td className="p-3">{item.category || "-"}</td>
+
                           <td className="p-3">
                             {wallets.find(
                               (wallet) => wallet.id === item.wallet_id
                             )?.name || "-"}
                           </td>
+
                           <td className="p-3">
                             {item.type === "income"
                               ? "Pemasukan"
@@ -609,6 +1030,7 @@ export default function ReportsPage() {
                                 ? "Pengeluaran"
                                 : "Transfer"}
                           </td>
+
                           <td
                             className={`whitespace-nowrap p-3 text-right font-semibold ${
                               item.type === "income"
@@ -623,6 +1045,7 @@ export default function ReportsPage() {
                               : item.type === "expense"
                                 ? "-"
                                 : ""}
+
                             {formatRupiah(Number(item.amount))}
                           </td>
                         </tr>
@@ -647,13 +1070,16 @@ export default function ReportsPage() {
           body {
             background: white !important;
           }
+
           main {
             padding: 0 !important;
             background: white !important;
           }
+
           button {
             display: none !important;
           }
+
           section,
           div {
             break-inside: avoid;
