@@ -279,6 +279,7 @@ export default function BudgetPage() {
     }
 
     // MODE EDIT
+    
     if (editingBudgetId) {
       const latestPeriod = getBudgetPeriods(editingBudgetId)[0];
 
@@ -288,11 +289,12 @@ export default function BudgetPage() {
         return;
       }
 
+      // Update nama saja pada data utama.
+      // Nominal dan kategori di tabel budgets tidak diubah.
       const { error: budgetError } = await supabase
         .from("budgets")
         .update({
           name: name.trim(),
-          amount: numericAmount,
         })
         .eq("id", editingBudgetId);
 
@@ -302,6 +304,7 @@ export default function BudgetPage() {
         return;
       }
 
+      // Update nominal hanya pada periode terbaru.
       const { error: periodError } = await supabase
         .from("budget_periods")
         .update({
@@ -320,12 +323,15 @@ export default function BudgetPage() {
       }
 
       resetForm();
-      setMessage("Anggaran berhasil diperbarui.");
+      setMessage(
+        "Anggaran berhasil diperbarui. Nominal periode terbaru telah diubah dan riwayat periode lama tetap dipertahankan."
+      );
 
       await loadData();
       setSaving(false);
       return;
     }
+
 
     // MODE TAMBAH ANGGARAN
     const { data: newBudget, error: budgetError } = await supabase
