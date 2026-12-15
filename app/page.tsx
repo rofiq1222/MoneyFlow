@@ -2,6 +2,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { createClient } from "@/utils/supabase/client";
 
@@ -104,17 +105,43 @@ function getPayCycle() {
 }
 
 export default function Home() {
+  const router = useRouter();
+
   const [wallets, setWallets] = useState<Wallet[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [investments, setInvestments] = useState<Investment[]>([]);
   const [moneyOutRecords, setMoneyOutRecords] = useState<MoneyOutRecord[]>([]);
 
   const [loading, setLoading] = useState(true);
+  const [loggingOut, setLoggingOut] = useState(false);
   const [error, setError] = useState("");
+  const [userEmail, setUserEmail] = useState("");
   const [periodLabel, setPeriodLabel] = useState("");
   const [cycleStart, setCycleStart] = useState("");
 
+  // LOGOUT
+  async function handleLogout() {
+    if (loggingOut) return;
+
+    setLoggingOut(true);
+
+    const supabase = createClient();
+    const { error } = await supabase.auth.signOut();
+
+    if (error) {
+      alert("Gagal logout: " + error.message);
+      setLoggingOut(false);
+      return;
+    }
+
+    router.replace("/login");
+    router.refresh();
+  }
+
+  // MEMUAT DASHBOARD DAN MEMERIKSA LOGIN
   useEffect(() => {
+    let isActive = true;
+
     async function loadDashboard() {
       setLoading(true);
       setError("");
@@ -128,11 +155,16 @@ export default function Home() {
       const { data: authData, error: authError } =
         await supabase.auth.getUser();
 
+      if (!isActive) return;
+
+      // JIKA BELUM LOGIN, ARAHKAN KE HALAMAN LOGIN
       if (authError || !authData.user) {
-        setError("Sesi login tidak ditemukan. Silakan login kembali.");
-        setLoading(false);
+        router.replace("/login");
         return;
       }
+
+      // SIMPAN EMAIL PENGGUNA
+      setUserEmail(authData.user.email || "Akun MoneyFlow");
 
       const [
         walletResult,
@@ -167,6 +199,8 @@ export default function Home() {
           .eq("user_id", authData.user.id)
           .order("record_date", { ascending: false }),
       ]);
+
+      if (!isActive) return;
 
       if (walletResult.error) {
         setError("Gagal mengambil data dompet: " + walletResult.error.message);
@@ -210,7 +244,11 @@ export default function Home() {
     }
 
     loadDashboard();
-  }, []);
+
+    return () => {
+      isActive = false;
+    };
+  }, [router]);
 
   const totalBalance = wallets.reduce(
     (sum, wallet) => sum + Number(wallet.balance),
@@ -320,6 +358,20 @@ export default function Home() {
     return wallets.find((wallet) => wallet.id === id)?.name || "Dompet";
   }
 
+  // TAMPILAN SAAT MEMERIKSA LOGIN
+  if (loading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#f6f7fb]">
+        <div className="text-center">
+          <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-4 border-blue-200 border-t-blue-600" />
+          <p className="text-sm text-slate-500">
+            Memeriksa sesi dan memuat MoneyFlow...
+          </p>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-[#f6f7fb] text-slate-800 md:flex">
       {/* SIDEBAR DESKTOP */}
@@ -369,7 +421,7 @@ export default function Home() {
 
       {/* KONTEN DASHBOARD */}
       <section className="min-w-0 flex-1 p-4 pb-24 md:p-8">
-        <header className="mb-8 flex items-center justify-between">
+        <header className="mb-8 flex items-center justify-between gap-3">
           <div>
             <p className="text-sm text-slate-500">
               Selamat datang kembali 👋
@@ -382,8 +434,29 @@ export default function Home() {
             </p>
           </div>
 
-          <div className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-700">
-            M
+          {/* EMAIL PENGGUNA DAN LOGOUT */}
+          <div className="flex items-center gap-3">
+            <div className="hidden text-right sm:block">
+              <p className="text-xs text-slate-400">
+                Login sebagai
+              </p>
+              <p className="max-w-[200px] truncate text-sm font-semibold text-slate-700">
+                {userEmail}
+              </p>
+            </div>
+
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-100 font-bold text-blue-700">
+              {userEmail.charAt(0).toUpperCase() || "M"}
+            </div>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              disabled={loggingOut}
+              className="rounded-xl border border-red-200 bg-white px-4 py-2 text-sm font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {loggingOut ? "Keluar..." : "Logout"}
+            </button>
           </div>
         </header>
 
@@ -400,7 +473,7 @@ export default function Home() {
               Total Saldo Seluruh Dompet
             </p>
             <h3 className="mt-3 text-3xl font-bold">
-              {loading ? "Memuat..." : formatRupiah(totalBalance)}
+              {formatRupiah(totalBalance)}
             </h3>
             <p className="mt-4 text-xs text-blue-100">
               {wallets.length} dompet terdaftar
@@ -415,7 +488,7 @@ export default function Home() {
               </span>
             </div>
             <h3 className="mt-4 text-2xl font-bold text-green-600">
-              {loading ? "Memuat..." : formatRupiah(totalIncome)}
+              {formatRupiah(totalIncome)}
             </h3>
             <p className="mt-2 text-xs text-slate-400">
               Periode {periodLabel || "..."}
@@ -430,7 +503,7 @@ export default function Home() {
               </span>
             </div>
             <h3 className="mt-4 text-2xl font-bold text-red-500">
-              {loading ? "Memuat..." : formatRupiah(totalExpense)}
+              {formatRupiah(totalExpense)}
             </h3>
             <p className="mt-2 text-xs text-slate-400">
               Periode {periodLabel || "..."}
@@ -458,60 +531,44 @@ export default function Home() {
             </Link>
           </div>
 
-          {loading ? (
-            <p className="py-6 text-center text-sm text-slate-400">
-              Memuat data uang di luar...
-            </p>
-          ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <div className="rounded-xl bg-slate-50 p-4">
-                <p className="text-xs text-slate-500">
-                  Total Uang Dicatat
-                </p>
-                <p className="mt-2 text-xl font-bold text-slate-900">
-                  {formatRupiah(totalMoneyOut)}
-                </p>
-              </div>
-
-              <div className="rounded-xl bg-blue-50 p-4">
-                <p className="text-xs text-blue-600">
-                  Belum Kembali
-                </p>
-                <p className="mt-2 text-xl font-bold text-blue-700">
-                  {formatRupiah(totalMoneyOutRemaining)}
-                </p>
-              </div>
-
-              <div className="rounded-xl bg-orange-50 p-4">
-                <p className="text-xs text-orange-600">
-                  Sisa Pinjaman
-                </p>
-                <p className="mt-2 text-xl font-bold text-orange-700">
-                  {formatRupiah(totalLoanRemaining)}
-                </p>
-              </div>
-
-              <div className="rounded-xl bg-purple-50 p-4">
-                <p className="text-xs text-purple-600">
-                  Sisa Reimburse
-                </p>
-                <p className="mt-2 text-xl font-bold text-purple-700">
-                  {formatRupiah(totalReimburseRemaining)}
-                </p>
-              </div>
-
-              <div className="rounded-xl bg-green-50 p-4">
-                <p className="text-xs text-green-600">
-                  Sudah Dikembalikan
-                </p>
-                <p className="mt-2 text-xl font-bold text-green-700">
-                  {formatRupiah(totalMoneyOutReturned)}
-                </p>
-              </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="rounded-xl bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">Total Uang Dicatat</p>
+              <p className="mt-2 text-xl font-bold text-slate-900">
+                {formatRupiah(totalMoneyOut)}
+              </p>
             </div>
-          )}
 
-          {!loading && moneyOutRecords.length === 0 && (
+            <div className="rounded-xl bg-blue-50 p-4">
+              <p className="text-xs text-blue-600">Belum Kembali</p>
+              <p className="mt-2 text-xl font-bold text-blue-700">
+                {formatRupiah(totalMoneyOutRemaining)}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-orange-50 p-4">
+              <p className="text-xs text-orange-600">Sisa Pinjaman</p>
+              <p className="mt-2 text-xl font-bold text-orange-700">
+                {formatRupiah(totalLoanRemaining)}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-purple-50 p-4">
+              <p className="text-xs text-purple-600">Sisa Reimburse</p>
+              <p className="mt-2 text-xl font-bold text-purple-700">
+                {formatRupiah(totalReimburseRemaining)}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-green-50 p-4">
+              <p className="text-xs text-green-600">Sudah Dikembalikan</p>
+              <p className="mt-2 text-xl font-bold text-green-700">
+                {formatRupiah(totalMoneyOutReturned)}
+              </p>
+            </div>
+          </div>
+
+          {moneyOutRecords.length === 0 && (
             <p className="mt-4 text-center text-xs text-slate-400">
               Belum ada catatan uang di luar.
             </p>
@@ -537,102 +594,94 @@ export default function Home() {
             </Link>
           </div>
 
-          {loading ? (
-            <p className="py-6 text-center text-sm text-slate-400">
-              Memuat data investasi...
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="rounded-xl bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">Total Modal</p>
+              <p className="mt-2 text-xl font-bold text-slate-900">
+                {formatRupiah(totalInvestmentModal)}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-blue-50 p-4">
+              <p className="text-xs text-blue-600">
+                Nilai Portofolio Saat Ini
+              </p>
+              <p className="mt-2 text-xl font-bold text-blue-700">
+                {formatRupiah(totalInvestmentValue)}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-slate-50 p-4">
+              <p className="text-xs text-slate-500">
+                Keuntungan / Kerugian
+              </p>
+              <p
+                className={`mt-2 text-xl font-bold ${
+                  totalInvestmentProfit >= 0
+                    ? "text-green-600"
+                    : "text-red-600"
+                }`}
+              >
+                {totalInvestmentProfit > 0 ? "+" : ""}
+                {formatRupiah(totalInvestmentProfit)}
+              </p>
+              <p
+                className={`mt-1 text-xs font-semibold ${
+                  totalInvestmentReturn >= 0
+                    ? "text-green-600"
+                    : "text-red-600"
+                }`}
+              >
+                {totalInvestmentReturn > 0 ? "+" : ""}
+                {totalInvestmentReturn.toFixed(2)}% return
+              </p>
+            </div>
+          </div>
+
+          {investments.length === 0 ? (
+            <p className="mt-4 text-center text-xs text-slate-400">
+              Belum ada investasi. Tambahkan investasi pertamamu.
             </p>
           ) : (
-            <>
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                <div className="rounded-xl bg-slate-50 p-4">
-                  <p className="text-xs text-slate-500">Total Modal</p>
-                  <p className="mt-2 text-xl font-bold text-slate-900">
-                    {formatRupiah(totalInvestmentModal)}
-                  </p>
-                </div>
+            <div className="mt-5 border-t border-slate-100 pt-4">
+              <p className="mb-3 text-xs font-semibold text-slate-500">
+                Daftar Investasi
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {investments.map((item) => {
+                  const profit =
+                    Number(item.current_value) -
+                    Number(item.invested_amount);
 
-                <div className="rounded-xl bg-blue-50 p-4">
-                  <p className="text-xs text-blue-600">
-                    Nilai Portofolio Saat Ini
-                  </p>
-                  <p className="mt-2 text-xl font-bold text-blue-700">
-                    {formatRupiah(totalInvestmentValue)}
-                  </p>
-                </div>
-
-                <div className="rounded-xl bg-slate-50 p-4">
-                  <p className="text-xs text-slate-500">
-                    Keuntungan / Kerugian
-                  </p>
-                  <p
-                    className={`mt-2 text-xl font-bold ${
-                      totalInvestmentProfit >= 0
-                        ? "text-green-600"
-                        : "text-red-600"
-                    }`}
-                  >
-                    {totalInvestmentProfit > 0 ? "+" : ""}
-                    {formatRupiah(totalInvestmentProfit)}
-                  </p>
-                  <p
-                    className={`mt-1 text-xs font-semibold ${
-                      totalInvestmentReturn >= 0
-                        ? "text-green-600"
-                        : "text-red-600"
-                    }`}
-                  >
-                    {totalInvestmentReturn > 0 ? "+" : ""}
-                    {totalInvestmentReturn.toFixed(2)}% return
-                  </p>
-                </div>
+                  return (
+                    <div
+                      key={item.id}
+                      className="rounded-xl border border-slate-100 p-4"
+                    >
+                      <p className="text-sm font-semibold text-slate-800">
+                        {item.name || item.investment_type}
+                      </p>
+                      <p className="mt-2 text-xs text-slate-400">
+                        Nilai saat ini
+                      </p>
+                      <p className="mt-1 font-bold text-slate-900">
+                        {formatRupiah(Number(item.current_value))}
+                      </p>
+                      <p
+                        className={`mt-2 text-xs font-semibold ${
+                          profit >= 0
+                            ? "text-green-600"
+                            : "text-red-600"
+                        }`}
+                      >
+                        {profit > 0 ? "+" : ""}
+                        {formatRupiah(profit)}
+                      </p>
+                    </div>
+                  );
+                })}
               </div>
-
-              {investments.length === 0 ? (
-                <p className="mt-4 text-center text-xs text-slate-400">
-                  Belum ada investasi. Tambahkan investasi pertamamu.
-                </p>
-              ) : (
-                <div className="mt-5 border-t border-slate-100 pt-4">
-                  <p className="mb-3 text-xs font-semibold text-slate-500">
-                    Daftar Investasi
-                  </p>
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                    {investments.map((item) => {
-                      const profit =
-                        Number(item.current_value) -
-                        Number(item.invested_amount);
-
-                      return (
-                        <div
-                          key={item.id}
-                          className="rounded-xl border border-slate-100 p-4"
-                        >
-                          <p className="text-sm font-semibold text-slate-800">
-                            {item.name || item.investment_type}
-                          </p>
-                          <p className="mt-2 text-xs text-slate-400">
-                            Nilai saat ini
-                          </p>
-                          <p className="mt-1 font-bold text-slate-900">
-                            {formatRupiah(Number(item.current_value))}
-                          </p>
-                          <p
-                            className={`mt-2 text-xs font-semibold ${
-                              profit >= 0
-                                ? "text-green-600"
-                                : "text-red-600"
-                            }`}
-                          >
-                            {profit > 0 ? "+" : ""}
-                            {formatRupiah(profit)}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </>
+            </div>
           )}
         </div>
 
@@ -663,7 +712,7 @@ export default function Home() {
               netCashflow >= 0 ? "text-green-600" : "text-red-500"
             }`}
           >
-            {loading ? "Memuat..." : formatRupiah(netCashflow)}
+            {formatRupiah(netCashflow)}
           </p>
           <p className="mt-2 text-xs text-slate-400">
             Periode {periodLabel || "..."}
@@ -693,56 +742,50 @@ export default function Home() {
               </span>
             </div>
 
-            {loading ? (
-              <p className="py-12 text-center text-sm text-slate-400">
-                Memuat grafik...
-              </p>
-            ) : (
-              <div className="flex h-52 items-end justify-around gap-3 border-b border-slate-100 pb-2">
-                {chartWeeks.map((week) => (
-                  <div
-                    key={week.label}
-                    className="flex h-full flex-1 flex-col items-center justify-end"
-                  >
-                    <div className="flex h-full w-full items-end justify-center gap-1">
-                      <div
-                        title={`Pemasukan: ${formatRupiah(week.income)}`}
-                        className="w-5 max-w-[40%] rounded-t-md bg-green-500 transition-all"
-                        style={{
-                          height: `${
-                            week.income === 0
-                              ? 0
-                              : Math.max(
-                                  3,
-                                  (week.income / chartMaximum) * 100
-                                )
-                          }%`,
-                        }}
-                      />
-                      <div
-                        title={`Pengeluaran: ${formatRupiah(week.expense)}`}
-                        className="w-5 max-w-[40%] rounded-t-md bg-red-400 transition-all"
-                        style={{
-                          height: `${
-                            week.expense === 0
-                              ? 0
-                              : Math.max(
-                                  3,
-                                  (week.expense / chartMaximum) * 100
-                                )
-                          }%`,
-                        }}
-                      />
-                    </div>
-                    <p className="mt-3 text-center text-[10px] text-slate-400 sm:text-xs">
-                      {week.label}
-                    </p>
+            <div className="flex h-52 items-end justify-around gap-3 border-b border-slate-100 pb-2">
+              {chartWeeks.map((week) => (
+                <div
+                  key={week.label}
+                  className="flex h-full flex-1 flex-col items-center justify-end"
+                >
+                  <div className="flex h-full w-full items-end justify-center gap-1">
+                    <div
+                      title={`Pemasukan: ${formatRupiah(week.income)}`}
+                      className="w-5 max-w-[40%] rounded-t-md bg-green-500 transition-all"
+                      style={{
+                        height: `${
+                          week.income === 0
+                            ? 0
+                            : Math.max(
+                                3,
+                                (week.income / chartMaximum) * 100
+                              )
+                        }%`,
+                      }}
+                    />
+                    <div
+                      title={`Pengeluaran: ${formatRupiah(week.expense)}`}
+                      className="w-5 max-w-[40%] rounded-t-md bg-red-400 transition-all"
+                      style={{
+                        height: `${
+                          week.expense === 0
+                            ? 0
+                            : Math.max(
+                                3,
+                                (week.expense / chartMaximum) * 100
+                              )
+                        }%`,
+                      }}
+                    />
                   </div>
-                ))}
-              </div>
-            )}
+                  <p className="mt-3 text-center text-[10px] text-slate-400 sm:text-xs">
+                    {week.label}
+                  </p>
+                </div>
+              ))}
+            </div>
 
-            {!loading && transactions.length === 0 && (
+            {transactions.length === 0 && (
               <p className="mt-4 text-center text-xs text-slate-400">
                 Belum ada transaksi pada periode ini.
               </p>
@@ -811,11 +854,7 @@ export default function Home() {
             </Link>
           </div>
 
-          {loading ? (
-            <p className="py-6 text-center text-sm text-slate-400">
-              Memuat dompet...
-            </p>
-          ) : wallets.length === 0 ? (
+          {wallets.length === 0 ? (
             <p className="py-6 text-center text-sm text-slate-400">
               Belum ada dompet. Tambahkan dompet terlebih dahulu.
             </p>
@@ -856,11 +895,7 @@ export default function Home() {
             </Link>
           </div>
 
-          {loading ? (
-            <p className="py-8 text-center text-sm text-slate-400">
-              Memuat transaksi...
-            </p>
-          ) : transactions.length === 0 ? (
+          {transactions.length === 0 ? (
             <p className="py-8 text-center text-sm text-slate-400">
               Belum ada transaksi pada periode ini.
             </p>

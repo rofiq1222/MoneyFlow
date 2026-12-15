@@ -15,28 +15,61 @@ export async function proxy(request: NextRequest) {
         getAll() {
           return request.cookies.getAll();
         },
+
         setAll(cookiesToSet, headers) {
-          cookiesToSet.forEach(({ name, value }) =>
-            request.cookies.set(name, value)
-          );
+          cookiesToSet.forEach(({ name, value }) => {
+            request.cookies.set(name, value);
+          });
 
           supabaseResponse = NextResponse.next({
             request,
           });
 
-          cookiesToSet.forEach(({ name, value, options }) =>
-            supabaseResponse.cookies.set(name, value, options)
-          );
+          cookiesToSet.forEach(({ name, value, options }) => {
+            supabaseResponse.cookies.set(name, value, options);
+          });
 
-          Object.entries(headers).forEach(([key, value]) =>
-            supabaseResponse.headers.set(key, value)
-          );
+          Object.entries(headers ?? {}).forEach(([key, value]) => {
+            supabaseResponse.headers.set(key, value);
+          });
         },
       },
     }
   );
 
-  await supabase.auth.getClaims();
+  // Periksa sesi login pengguna
+  const { data, error } = await supabase.auth.getClaims();
+
+  const isLoggedIn = !error && Boolean(data);
+  const isLoginPage = request.nextUrl.pathname === "/login";
+
+  // Pengguna belum login: arahkan ke halaman login
+  if (!isLoggedIn && !isLoginPage) {
+    const loginUrl = request.nextUrl.clone();
+    loginUrl.pathname = "/login";
+
+    const response = NextResponse.redirect(loginUrl);
+
+    supabaseResponse.cookies.getAll().forEach((cookie) => {
+      response.cookies.set(cookie);
+    });
+
+    return response;
+  }
+
+  // Pengguna sudah login: arahkan dari login ke dashboard
+  if (isLoggedIn && isLoginPage) {
+    const dashboardUrl = request.nextUrl.clone();
+    dashboardUrl.pathname = "/";
+
+    const response = NextResponse.redirect(dashboardUrl);
+
+    supabaseResponse.cookies.getAll().forEach((cookie) => {
+      response.cookies.set(cookie);
+    });
+
+    return response;
+  }
 
   return supabaseResponse;
 }
