@@ -28,6 +28,15 @@ type Transaction = {
   type: string;
 };
 
+type BudgetSummary = {
+  budget: Budget;
+  period: BudgetPeriod;
+  spent: number;
+  limit: number;
+  remaining: number;
+  percentage: number;
+};
+
 const categories = [
   "Makanan",
   "Transportasi",
@@ -155,22 +164,31 @@ export default function BudgetPage() {
       .reduce((total, transaction) => total + Number(transaction.amount), 0);
   }
 
+  function getPercentage(spent: number, limit: number) {
+    if (limit <= 0) return 0;
+    return (spent / limit) * 100;
+  }
+
   function getStatus(period: BudgetPeriod) {
     const today = getToday();
 
     if (today < period.start_date) return "Akan Datang";
     if (today > period.end_date) return "Selesai";
 
-    const percentage = (getSpent(period) / Number(period.amount)) * 100;
+    const percentage = getPercentage(
+      getSpent(period),
+      Number(period.amount)
+    );
 
     if (percentage >= 100) return "Melebihi Anggaran";
-    if (percentage >= 80) return "Waspada";
+    if (percentage >= 90) return "Hampir Habis";
+    if (percentage >= 75) return "Waspada";
 
-    return "Aktif";
+    return "Aman";
   }
 
   function getStatusStyle(status: string) {
-    if (status === "Aktif" || status === "Akan Datang") {
+    if (status === "Aman" || status === "Akan Datang") {
       return "bg-green-100 text-green-700";
     }
 
@@ -178,11 +196,22 @@ export default function BudgetPage() {
       return "bg-yellow-100 text-yellow-700";
     }
 
+    if (status === "Hampir Habis") {
+      return "bg-orange-100 text-orange-700";
+    }
+
     if (status === "Selesai") {
       return "bg-gray-100 text-gray-600";
     }
 
     return "bg-red-100 text-red-700";
+  }
+
+  function getProgressColor(percentage: number) {
+    if (percentage >= 100) return "bg-red-500";
+    if (percentage >= 90) return "bg-orange-500";
+    if (percentage >= 75) return "bg-yellow-500";
+    return "bg-green-500";
   }
 
   function resetForm() {
@@ -217,11 +246,7 @@ export default function BudgetPage() {
 
     const numericAmount = Number(amount);
 
-    if (
-      !name.trim() ||
-      !numericAmount ||
-      numericAmount <= 0
-    ) {
+    if (!name.trim() || !numericAmount || numericAmount <= 0) {
       setMessage("Lengkapi nama dan nominal anggaran dengan benar.");
       return;
     }
@@ -454,15 +479,294 @@ export default function BudgetPage() {
     );
   }
 
+  // RINGKASAN ANGGARAN AKTIF
+  const today = getToday();
+
+  const activeSummaries: BudgetSummary[] = budgets.flatMap((budget) => {
+    const activePeriod = getBudgetPeriods(budget.id).find(
+      (period) =>
+        today >= period.start_date && today <= period.end_date
+    );
+
+    if (!activePeriod) return [];
+
+    const spent = getSpent(activePeriod);
+    const limit = Number(activePeriod.amount);
+
+    return [
+      {
+        budget,
+        period: activePeriod,
+        spent,
+        limit,
+        remaining: limit - spent,
+        percentage: getPercentage(spent, limit),
+      },
+    ];
+  });
+
+  const totalActiveLimit = activeSummaries.reduce(
+    (total, item) => total + item.limit,
+    0
+  );
+
+  const totalActiveSpent = activeSummaries.reduce(
+    (total, item) => total + item.spent,
+    0
+  );
+
+  const totalActiveRemaining = totalActiveLimit - totalActiveSpent;
+
+  const totalActivePercentage = getPercentage(
+    totalActiveSpent,
+    totalActiveLimit
+  );
+
+  const warningCount = activeSummaries.filter(
+    (item) => item.percentage >= 75
+  ).length;
+
+  // ANALISIS PENGELUARAN PER KATEGORI
+  const categoryAnalysis = categories
+    .map((item) => {
+      const related = activeSummaries.filter(
+        (summary) => summary.budget.category === item
+      );
+
+      const limit = related.reduce(
+        (total, summary) => total + summary.limit,
+        0
+      );
+
+      const spent = related.reduce(
+        (total, summary) => total + summary.spent,
+        0
+      );
+
+      return {
+        category: item,
+        limit,
+        spent,
+        percentage: getPercentage(spent, limit),
+      };
+    })
+    .filter((item) => item.limit > 0)
+    .sort((a, b) => b.spent - a.spent);
+
+  const highestCategory = categoryAnalysis[0];
+
+  const exceededBudgets = activeSummaries.filter(
+    (item) => item.percentage >= 100
+  );
+
+  const almostBudgets = activeSummaries.filter(
+    (item) => item.percentage >= 90 && item.percentage < 100
+  );
+
   return (
     <main className="min-h-screen bg-gray-50 p-4 text-gray-800 md:p-8">
       <div className="mx-auto max-w-6xl">
         <div className="mb-8">
-          <h1 className="text-3xl font-bold">Anggaran</h1>
+          <h1 className="text-3xl font-bold">Anggaran Pintar</h1>
           <p className="mt-2 text-gray-500">
-            Kelola anggaran dan pantau pengeluaran setiap periode.
+            Pantau penggunaan anggaran, kendalikan pengeluaran, dan
+            evaluasi kondisi keuangan setiap periode.
           </p>
         </div>
+
+        {/* RINGKASAN ANGGARAN */}
+        <section className="mb-8">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-xl font-semibold">
+              Ringkasan Anggaran Aktif
+            </h2>
+            <span className="text-xs text-gray-500">
+              {activeSummaries.length} anggaran aktif
+            </span>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl bg-white p-5 shadow-sm">
+              <p className="text-sm text-gray-500">
+                Total Anggaran
+              </p>
+              <p className="mt-2 text-xl font-bold">
+                {formatRupiah(totalActiveLimit)}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-white p-5 shadow-sm">
+              <p className="text-sm text-gray-500">
+                Total Pengeluaran
+              </p>
+              <p className="mt-2 text-xl font-bold text-orange-600">
+                {formatRupiah(totalActiveSpent)}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-white p-5 shadow-sm">
+              <p className="text-sm text-gray-500">
+                Sisa Anggaran
+              </p>
+              <p
+                className={`mt-2 text-xl font-bold ${
+                  totalActiveRemaining < 0
+                    ? "text-red-600"
+                    : "text-green-600"
+                }`}
+              >
+                {formatRupiah(totalActiveRemaining)}
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-white p-5 shadow-sm">
+              <p className="text-sm text-gray-500">
+                Penggunaan Anggaran
+              </p>
+              <p className="mt-2 text-xl font-bold">
+                {Math.round(totalActivePercentage)}%
+              </p>
+              <div className="mt-3 h-2 overflow-hidden rounded-full bg-gray-100">
+                <div
+                  className={`h-full rounded-full ${getProgressColor(
+                    totalActivePercentage
+                  )}`}
+                  style={{
+                    width: `${Math.min(totalActivePercentage, 100)}%`,
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* PERINGATAN PINTAR */}
+        {!loading && activeSummaries.length > 0 && (
+          <section className="mb-8 space-y-3">
+            {exceededBudgets.length > 0 && (
+              <div className="rounded-xl border border-red-200 bg-red-50 p-4">
+                <div className="font-semibold text-red-700">
+                  Anggaran terlampaui!
+                </div>
+                <p className="mt-1 text-sm text-red-700">
+                  {exceededBudgets.map((item) => item.budget.name).join(", ")}
+                  {" "}sudah mencapai atau melewati batas anggaran.
+                </p>
+              </div>
+            )}
+
+            {almostBudgets.length > 0 && (
+              <div className="rounded-xl border border-orange-200 bg-orange-50 p-4">
+                <div className="font-semibold text-orange-700">
+                  Hampir mencapai batas anggaran
+                </div>
+                <p className="mt-1 text-sm text-orange-700">
+                  {almostBudgets.map((item) => item.budget.name).join(", ")}
+                  {" "}sudah menggunakan minimal 90% anggarannya.
+                </p>
+              </div>
+            )}
+
+            {warningCount > 0 &&
+              exceededBudgets.length === 0 &&
+              almostBudgets.length === 0 && (
+                <div className="rounded-xl border border-yellow-200 bg-yellow-50 p-4">
+                  <div className="font-semibold text-yellow-800">
+                    Mulai perhatikan pengeluaran
+                  </div>
+                  <p className="mt-1 text-sm text-yellow-800">
+                    Ada {warningCount} anggaran yang sudah menggunakan
+                    minimal 75% dari batasnya.
+                  </p>
+                </div>
+              )}
+
+            {warningCount === 0 && (
+              <div className="rounded-xl border border-green-200 bg-green-50 p-4">
+                <div className="font-semibold text-green-700">
+                  Penggunaan anggaran masih terkendali
+                </div>
+                <p className="mt-1 text-sm text-green-700">
+                  Semua anggaran aktif masih berada di bawah batas
+                  peringatan 75%.
+                </p>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* ANALISIS KATEGORI */}
+        {!loading && (
+          <section className="mb-8 rounded-2xl bg-white p-6 shadow-sm">
+            <h2 className="text-xl font-semibold">
+              Analisis Pengeluaran per Kategori
+            </h2>
+            <p className="mt-1 text-sm text-gray-500">
+              Perbandingan pengeluaran dengan anggaran aktif setiap kategori.
+            </p>
+
+            {categoryAnalysis.length === 0 ? (
+              <p className="mt-5 text-sm text-gray-500">
+                Belum ada anggaran aktif untuk dianalisis.
+              </p>
+            ) : (
+              <div className="mt-5 space-y-5">
+                {categoryAnalysis.map((item) => (
+                  <div key={item.category}>
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-medium">{item.category}</p>
+                        <p className="text-xs text-gray-500">
+                          {formatRupiah(item.spent)} dari{" "}
+                          {formatRupiah(item.limit)}
+                        </p>
+                      </div>
+
+                      <span
+                        className={`text-sm font-semibold ${
+                          item.percentage >= 100
+                            ? "text-red-600"
+                            : item.percentage >= 90
+                              ? "text-orange-600"
+                              : item.percentage >= 75
+                                ? "text-yellow-600"
+                                : "text-green-600"
+                        }`}
+                      >
+                        {Math.round(item.percentage)}%
+                      </span>
+                    </div>
+
+                    <div className="h-3 overflow-hidden rounded-full bg-gray-100">
+                      <div
+                        className={`h-full rounded-full ${getProgressColor(
+                          item.percentage
+                        )}`}
+                        style={{
+                          width: `${Math.min(item.percentage, 100)}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {highestCategory && (
+              <div className="mt-6 rounded-lg bg-gray-50 p-4">
+                <p className="text-xs font-medium uppercase tracking-wide text-gray-500">
+                  Pengeluaran terbesar
+                </p>
+                <p className="mt-1 text-lg font-bold">
+                  {highestCategory.category}
+                </p>
+                <p className="text-sm text-gray-600">
+                  {formatRupiah(highestCategory.spent)} pada periode aktif.
+                </p>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* FORM ANGGARAN */}
         <section className="mb-8 rounded-2xl bg-white p-6 shadow-sm">
@@ -478,7 +782,10 @@ export default function BudgetPage() {
             </p>
           )}
 
-          <form onSubmit={handleBudgetSubmit} className="grid gap-4 md:grid-cols-2">
+          <form
+            onSubmit={handleBudgetSubmit}
+            className="grid gap-4 md:grid-cols-2"
+          >
             <div>
               <label className="mb-2 block text-sm font-medium">
                 Nama Anggaran
@@ -686,10 +993,9 @@ export default function BudgetPage() {
                 const spent = getSpent(latestPeriod);
                 const limit = Number(latestPeriod.amount);
                 const remaining = limit - spent;
-                const percentage = (spent / limit) * 100;
+                const percentage = getPercentage(spent, limit);
                 const progress = Math.min(percentage, 100);
                 const status = getStatus(latestPeriod);
-                const isFinished = status === "Selesai";
 
                 return (
                   <article
@@ -727,13 +1033,9 @@ export default function BudgetPage() {
 
                       <div className="mt-2 h-3 overflow-hidden rounded-full bg-gray-100">
                         <div
-                          className={`h-full rounded-full ${
-                            percentage >= 100
-                              ? "bg-red-500"
-                              : percentage >= 80
-                                ? "bg-yellow-500"
-                                : "bg-green-500"
-                          }`}
+                          className={`h-full rounded-full ${getProgressColor(
+                            percentage
+                          )}`}
                           style={{ width: `${progress}%` }}
                         />
                       </div>
@@ -775,7 +1077,7 @@ export default function BudgetPage() {
                       </p>
                     </div>
 
-                    {isFinished && (
+                    {status === "Selesai" && (
                       <button
                         onClick={() => openNextPeriod(budget)}
                         className="mt-4 w-full rounded-lg bg-blue-600 px-4 py-3 font-medium text-white hover:bg-blue-700"
@@ -784,7 +1086,6 @@ export default function BudgetPage() {
                       </button>
                     )}
 
-                    {/* TOMBOL EDIT DAN HAPUS */}
                     <div className="mt-4 grid grid-cols-2 gap-2">
                       <button
                         onClick={() => startEditBudget(budget)}
