@@ -21,6 +21,16 @@ type Wallet = {
   balance: number;
 };
 
+type Contribution = {
+  id: string;
+  user_id: string;
+  goal_id: string;
+  wallet_id: string;
+  amount: number;
+  contribution_date: string;
+  created_at: string;
+};
+
 const formatRupiah = (value: number) =>
   new Intl.NumberFormat("id-ID", {
     style: "currency",
@@ -28,18 +38,31 @@ const formatRupiah = (value: number) =>
     maximumFractionDigits: 0,
   }).format(value);
 
+const formatDate = (date: string) =>
+  new Date(date + "T00:00:00").toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+
 export default function GoalsPage() {
   const supabase = createClient();
 
   const [goals, setGoals] = useState<Goal[]>([]);
   const [wallets, setWallets] = useState<Wallet[]>([]);
+  const [contributions, setContributions] = useState<Contribution[]>([]);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deletingContributionId, setDeletingContributionId] =
+    useState<string | null>(null);
+
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [depositId, setDepositId] = useState<string | null>(null);
+  const [expandedHistoryIds, setExpandedHistoryIds] = useState<string[]>([]);
 
   const [name, setName] = useState("");
   const [targetAmount, setTargetAmount] = useState("");
@@ -76,11 +99,32 @@ export default function GoalsPage() {
     }
   }
 
+  async function loadContributions() {
+    const { data, error } = await supabase
+      .from("goal_contributions")
+      .select(
+        "id, user_id, goal_id, wallet_id, amount, contribution_date, created_at"
+      )
+      .order("contribution_date", { ascending: false })
+      .order("created_at", { ascending: false });
+
+    if (error) {
+      setError("Gagal memuat riwayat setoran: " + error.message);
+      setContributions([]);
+    } else {
+      setContributions((data || []) as Contribution[]);
+    }
+  }
+
   async function loadData() {
     setLoading(true);
     setError("");
 
-    await Promise.all([loadGoals(), loadWallets()]);
+    await Promise.all([
+      loadGoals(),
+      loadWallets(),
+      loadContributions(),
+    ]);
 
     setLoading(false);
   }
@@ -104,7 +148,13 @@ export default function GoalsPage() {
 
     const amount = Number(targetAmount);
 
-    if (!name.trim() || !targetAmount || !Number.isFinite(amount) || amount <= 0 || !targetDate) {
+    if (
+      !name.trim() ||
+      !targetAmount ||
+      !Number.isFinite(amount) ||
+      amount <= 0 ||
+      !targetDate
+    ) {
       setError("Lengkapi nama, nominal target, dan tanggal tujuan.");
       return;
     }
@@ -171,13 +221,14 @@ export default function GoalsPage() {
 
   async function deleteGoal(goal: Goal) {
     const confirmed = window.confirm(
-      `Hapus tujuan "${goal.name}"? Data tujuan ini akan dihapus permanen.`
+      `Hapus tujuan "${goal.name}"? Seluruh riwayat setoran juga akan dihapus dan saldonya dikembalikan ke dompet sumber masing-masing.`
     );
 
     if (!confirmed) return;
 
     setError("");
     setMessage("");
+    setSaving(true);
 
     const { error } = await supabase
       .from("goals")
@@ -188,8 +239,10 @@ export default function GoalsPage() {
       setError("Gagal menghapus tujuan: " + error.message);
     } else {
       setMessage("Tujuan berhasil dihapus.");
-      await loadGoals();
+      await loadData();
     }
+
+    setSaving(false);
   }
 
   async function handleDeposit(e: FormEvent<HTMLFormElement>) {
@@ -235,15 +288,13 @@ export default function GoalsPage() {
       return;
     }
 
-    // Insert ini akan menjalankan trigger Supabase:
-    // saldo dompet berkurang dan dana Goals bertambah.
     const { error } = await supabase
       .from("goal_contributions")
       .insert({
         user_id: authData.user.id,
         goal_id: goal.id,
         wallet_id: wallet.id,
-        amount: amount,
+        amount,
       });
 
     if (error) {
@@ -257,10 +308,63 @@ export default function GoalsPage() {
       setDepositAmount("");
       setDepositWalletId("");
 
-      await Promise.all([loadGoals(), loadWallets()]);
+      await Promise.all([
+        loadGoals(),
+        loadWallets(),
+        loadContributions(),
+      ]);
     }
 
     setSaving(false);
+  }
+
+  async function deleteContribution(contribution: Contribution) {
+    const wallet = wallets.find(
+      (item) => item.id === contribution.wallet_id
+    );
+
+    const goal = goals.find(
+      (item) => item.id === contribution.goal_id
+    );
+
+    const confirmed = window.confirm(
+      `Hapus setoran ${formatRupiah(Number(contribution.amount))} dari ${goal?.name || "tujuan ini"}?\n\nSaldo ${wallet?.name || "dompet sumber"} akan dikembalikan dan dana terkumpul Goals akan dikurangi dengan nominal yang sama.`
+    );
+
+    if (!confirmed) return;
+
+    setError("");
+    setMessage("");
+    setDeletingContributionId(contribution.id);
+
+    const { error } = await supabase
+      .from("goal_contributions")
+      .delete()
+      .eq("id", contribution.id);
+
+    if (error) {
+      setError("Gagal menghapus setoran: " + error.message);
+    } else {
+      setMessage(
+        `Setoran ${formatRupiah(Number(contribution.amount))} berhasil dihapus. Saldo dompet sumber telah dikembalikan.`
+      );
+
+      await Promise.all([
+        loadGoals(),
+        loadWallets(),
+        loadContributions(),
+      ]);
+    }
+
+    setDeletingContributionId(null);
+  }
+
+  function toggleHistory(goalId: string) {
+    setExpandedHistoryIds((current) =>
+      current.includes(goalId)
+        ? current.filter((id) => id !== goalId)
+        : [...current, goalId]
+    );
   }
 
   const totalTarget = goals.reduce(
@@ -436,6 +540,15 @@ export default function GoalsPage() {
 
                 const completed = collected >= target;
 
+                const goalContributions = contributions.filter(
+                  (item) => item.goal_id === goal.id
+                );
+
+                const expanded = expandedHistoryIds.includes(goal.id);
+                const visibleContributions = expanded
+                  ? goalContributions
+                  : goalContributions.slice(0, 3);
+
                 return (
                   <div
                     key={goal.id}
@@ -447,14 +560,7 @@ export default function GoalsPage() {
                           {goal.name}
                         </h3>
                         <p className="mt-1 text-xs text-slate-400">
-                          Target:{" "}
-                          {new Date(
-                            goal.target_date + "T00:00:00"
-                          ).toLocaleDateString("id-ID", {
-                            day: "numeric",
-                            month: "long",
-                            year: "numeric",
-                          })}
+                          Target: {formatDate(goal.target_date)}
                         </p>
                       </div>
 
@@ -498,6 +604,83 @@ export default function GoalsPage() {
                       <span>
                         Sisa {formatRupiah(Math.max(0, target - collected))}
                       </span>
+                    </div>
+
+                    {/* RIWAYAT SETORAN */}
+                    <div className="mt-5 rounded-xl border border-slate-100 p-4">
+                      <div className="mb-3 flex items-center justify-between">
+                        <h4 className="text-sm font-bold text-slate-800">
+                          Riwayat Setoran
+                        </h4>
+                        <span className="text-xs text-slate-400">
+                          {goalContributions.length} transaksi
+                        </span>
+                      </div>
+
+                      {goalContributions.length === 0 ? (
+                        <p className="py-3 text-center text-xs text-slate-400">
+                          Belum ada riwayat setoran.
+                        </p>
+                      ) : (
+                        <div className="space-y-3">
+                          {visibleContributions.map((contribution) => {
+                            const wallet = wallets.find(
+                              (item) => item.id === contribution.wallet_id
+                            );
+
+                            return (
+                              <div
+                                key={contribution.id}
+                                className="flex items-center justify-between gap-3 border-b border-slate-100 pb-3 last:border-0 last:pb-0"
+                              >
+                                <div className="min-w-0">
+                                  <p className="text-sm font-semibold text-slate-800">
+                                    {formatRupiah(
+                                      Number(contribution.amount)
+                                    )}
+                                  </p>
+                                  <p className="mt-1 text-xs text-slate-400">
+                                    {wallet?.name || "Dompet tidak ditemukan"}
+                                    {" · "}
+                                    {formatDate(
+                                      contribution.contribution_date
+                                    )}
+                                  </p>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  disabled={
+                                    saving ||
+                                    deletingContributionId !== null
+                                  }
+                                  onClick={() =>
+                                    deleteContribution(contribution)
+                                  }
+                                  className="shrink-0 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-100 disabled:opacity-50"
+                                >
+                                  {deletingContributionId ===
+                                  contribution.id
+                                    ? "Menghapus..."
+                                    : "Hapus"}
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {goalContributions.length > 3 && (
+                        <button
+                          type="button"
+                          onClick={() => toggleHistory(goal.id)}
+                          className="mt-3 w-full rounded-lg bg-slate-50 py-2 text-xs font-semibold text-blue-600 hover:bg-blue-50"
+                        >
+                          {expanded
+                            ? "Tampilkan Lebih Sedikit"
+                            : `Lihat Semua (${goalContributions.length})`}
+                        </button>
+                      )}
                     </div>
 
                     {/* FORM TAMBAH DANA */}
@@ -633,8 +816,9 @@ export default function GoalsPage() {
 
                       <button
                         type="button"
+                        disabled={saving}
                         onClick={() => deleteGoal(goal)}
-                        className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-100"
+                        className="rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-600 hover:bg-red-100 disabled:opacity-50"
                       >
                         Hapus
                       </button>
